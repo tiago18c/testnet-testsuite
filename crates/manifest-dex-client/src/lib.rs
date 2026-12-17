@@ -25,12 +25,10 @@ use solana_account::Account;
 use solana_account_decoder_client_types::UiAccountEncoding;
 use solana_commitment_config::CommitmentConfig;
 use solana_instruction::{AccountMeta, Instruction};
-use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
 use solana_rpc_client_api::config::{RpcAccountInfoConfig, RpcProgramAccountsConfig};
 use solana_rpc_client_api::filter::{Memcmp, RpcFilterType};
 use solana_signature::Signature;
-use solana_signer::Signer;
 use thiserror::Error;
 use tracing::{Instrument, error, info, info_span, warn};
 
@@ -432,27 +430,28 @@ impl ManifestClient {
                     });
                 }
             }
-            let market = Keypair::new();
-            let base_vault =
-                vault_address(self.program_id, Signer::pubkey(&market), params.base_mint);
-            let quote_vault =
-                vault_address(self.program_id, Signer::pubkey(&market), params.quote_mint);
             let rent = self
                 .chain
                 .rpc()
                 .get_minimum_balance_for_rent_exemption(book::MARKET_FIXED_SIZE)
                 .await
                 .map_err(|error| ManifestError::Rpc(error.to_string()))?;
-            let create_account = create_account_instruction(
-                self.payer(),
-                Signer::pubkey(&market),
+            // The market only has to exist, owned by the program: create it
+            // at an address derived from the payer and a fresh seed, so the
+            // payer's signature is the only one (no market keypair to sign).
+            let (market, create_account) = spl::create_account_with_seed(
+                &self.payer(),
+                &spl::random_seed("manifest-market-"),
                 rent,
                 book::MARKET_FIXED_SIZE as u64,
-                self.program_id,
-            );
+                &self.program_id,
+            )
+            .map_err(ManifestError::InvalidInput)?;
+            let base_vault = vault_address(self.program_id, market, params.base_mint);
+            let quote_vault = vault_address(self.program_id, market, params.quote_mint);
             let create_market = CreateMarket {
                 payer: address(self.payer()),
-                market: address(Signer::pubkey(&market)),
+                market: address(market),
                 system_program: address(spl::SYSTEM_PROGRAM_ID),
                 base_mint: address(params.base_mint),
                 quote_mint: address(params.quote_mint),
@@ -465,12 +464,12 @@ impl ManifestClient {
             let transaction = self
                 .submit(
                     vec![create_account, retarget(create_market, self.program_id)],
-                    &[&market],
+                    &[],
                 )
                 .await?;
             Ok(CreateMarketOutcome {
                 transaction,
-                market: Signer::pubkey(&market),
+                market,
                 base_mint: params.base_mint,
                 quote_mint: params.quote_mint,
                 base_vault,
@@ -1556,27 +1555,6 @@ fn without_placeholders(mut ix: Instruction, program_id: Pubkey) -> Instruction 
     ix.accounts
         .retain(|meta| meta.pubkey != CANONICAL_PROGRAM_ID);
     retarget(ix, program_id)
-}
-
-fn create_account_instruction(
-    payer: Pubkey,
-    account: Pubkey,
-    lamports: u64,
-    space: u64,
-    owner: Pubkey,
-) -> Instruction {
-    let mut data = 0_u32.to_le_bytes().to_vec();
-    data.extend_from_slice(&lamports.to_le_bytes());
-    data.extend_from_slice(&space.to_le_bytes());
-    data.extend_from_slice(owner.as_ref());
-    Instruction {
-        program_id: spl::SYSTEM_PROGRAM_ID,
-        accounts: vec![
-            AccountMeta::new(payer, true),
-            AccountMeta::new(account, true),
-        ],
-        data,
-    }
 }
 
 fn require_account<'a>(

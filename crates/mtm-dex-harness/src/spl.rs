@@ -247,6 +247,60 @@ pub fn system_transfer(source: &Pubkey, destination: &Pubkey, lamports: u64) -> 
     }
 }
 
+/// Longest seed `CreateAccountWithSeed` accepts.
+pub const MAX_SEED_LEN: usize = 32;
+
+/// `sha256(base || seed || owner)`: the address
+/// [`create_account_with_seed`] creates.
+pub fn address_with_seed(base: &Pubkey, seed: &str, owner: &Pubkey) -> Result<Pubkey, String> {
+    Pubkey::create_with_seed(base, seed, owner).map_err(|error| format!("{error:?}"))
+}
+
+/// System `CreateAccountWithSeed`: `payer` funds an account at
+/// [`address_with_seed`]`(base, seed, owner)`. Only `base` (and `payer`)
+/// sign, never the new account, so an account a program merely needs to
+/// exist costs no extra signature: with ML-DSA-44 signers that saves 3734
+/// bytes of the v2 transaction's 8192. The base is the payer here.
+pub fn create_account_with_seed(
+    payer: &Pubkey,
+    seed: &str,
+    lamports: u64,
+    space: u64,
+    owner: &Pubkey,
+) -> Result<(Pubkey, Instruction), String> {
+    if seed.len() > MAX_SEED_LEN {
+        return Err(format!("seed is {} bytes, over {MAX_SEED_LEN}", seed.len()));
+    }
+    let address = address_with_seed(payer, seed, owner)?;
+    // bincode: u32 variant 3, base, seed (u64 length + bytes), lamports,
+    // space, owner.
+    let mut data = 3_u32.to_le_bytes().to_vec();
+    data.extend_from_slice(payer.as_ref());
+    data.extend_from_slice(&(seed.len() as u64).to_le_bytes());
+    data.extend_from_slice(seed.as_bytes());
+    data.extend_from_slice(&lamports.to_le_bytes());
+    data.extend_from_slice(&space.to_le_bytes());
+    data.extend_from_slice(owner.as_ref());
+    Ok((
+        address,
+        Instruction {
+            program_id: SYSTEM_PROGRAM_ID,
+            // The base is the funding account, so it is listed once.
+            accounts: vec![
+                AccountMeta::new(*payer, true),
+                AccountMeta::new(address, false),
+            ],
+            data,
+        },
+    ))
+}
+
+/// A fresh seed for [`create_account_with_seed`]: `prefix` plus 16 random
+/// hex digits, so repeated creations never collide.
+pub fn random_seed(prefix: &str) -> String {
+    format!("{prefix}{:016x}", rand::random::<u64>())
+}
+
 /// Convert a UI amount into raw atoms, rejecting sub-atom precision.
 pub fn ui_to_raw(amount: Decimal, decimals: u8) -> Result<u64, String> {
     if amount <= Decimal::ZERO {
@@ -269,6 +323,44 @@ pub fn ui_to_raw(amount: Decimal, decimals: u8) -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn create_account_with_seed_matches_the_system_interface() {
+        let payer = Pubkey::new_unique();
+        let owner = Pubkey::new_unique();
+        let (address, ours) =
+            create_account_with_seed(&payer, "market-0123456789abcdef", 1_000, 256, &owner)
+                .expect("builds");
+        let theirs = solana_system_interface::instruction::create_account_with_seed(
+            &payer,
+            &address,
+            &payer,
+            "market-0123456789abcdef",
+            1_000,
+            256,
+            &owner,
+        );
+        assert_eq!(ours.data, theirs.data);
+        assert_eq!(ours.program_id, theirs.program_id);
+        let metas = |accounts: &[AccountMeta]| -> Vec<(Pubkey, bool, bool)> {
+            accounts
+                .iter()
+                .map(|meta| (meta.pubkey, meta.is_signer, meta.is_writable))
+                .collect()
+        };
+        let theirs_metas: Vec<(Pubkey, bool, bool)> = theirs
+            .accounts
+            .iter()
+            .map(|meta| (meta.pubkey, meta.is_signer, meta.is_writable))
+            .collect();
+        assert_eq!(metas(&ours.accounts), theirs_metas);
+        assert!(create_account_with_seed(&payer, &"x".repeat(33), 1, 1, &owner).is_err());
+        let seed = random_seed("market-");
+        assert_eq!(seed.len(), 23);
+        assert_ne!(seed, random_seed("market-"));
+    }
+
     #[test]
     fn withheld_transfer_fee_reads_the_extension() {
         let mut data = vec![0_u8; 165];
@@ -281,8 +373,6 @@ mod tests {
         assert_eq!(super::withheld_transfer_fee(&data), 42);
         assert_eq!(super::withheld_transfer_fee(&data[..data.len() - 4]), 0);
     }
-
-    use super::*;
 
     fn mint_bytes(authority: Option<Pubkey>, decimals: u8, freeze: Option<Pubkey>) -> Vec<u8> {
         let mut data = vec![0_u8; MINT_BASE_LEN];

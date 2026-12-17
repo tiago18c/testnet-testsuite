@@ -2507,11 +2507,9 @@ dependencies = [
  "solana-address 2.9.1",
  "solana-commitment-config",
  "solana-instruction 4.0.0",
- "solana-keypair",
  "solana-pubkey 4.4.0",
  "solana-rpc-client-api",
  "solana-signature 3.6.0",
- "solana-signer 4.0.0",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -2810,6 +2808,7 @@ dependencies = [
  "anyhow",
  "clap",
  "mtm-chain",
+ "rand 0.10.3",
  "rust_decimal",
  "serde_json",
  "solana-commitment-config",
@@ -2818,6 +2817,7 @@ dependencies = [
  "solana-pubkey 4.4.0",
  "solana-signature 3.6.0",
  "solana-signer 4.0.0",
+ "solana-system-interface 3.3.0",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5094,6 +5094,8 @@ name = "solana-instruction"
 version = "4.0.0"
 source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
 dependencies = [
+ "bincode",
+ "serde",
  "solana-define-syscall 5.4.0",
  "solana-pubkey 4.4.0",
  "wincode",
@@ -6251,6 +6253,8 @@ version = "3.3.0"
 source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
 dependencies = [
  "num-traits",
+ "serde",
+ "serde_derive",
  "solana-address 2.9.1",
  "solana-instruction 4.0.0",
  "solana-msg 3.1.0",

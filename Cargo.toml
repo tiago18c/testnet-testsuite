@@ -118,7 +118,6 @@ solana-account-decoder-client-types = "4.5.1"
 solana-ml-dsa-keypair = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
 solana-typed-signature = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
 zeroize = "1"
-solana-system-interface = { version = "3.3", features = ["bincode"] }
 anchor-lang = "0.32.1"
 spl-associated-token-account = { version = "6", features = ["no-entrypoint"] }
 spl-memo = "6"
