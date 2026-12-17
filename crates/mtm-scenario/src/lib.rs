@@ -85,6 +85,9 @@ pub struct Scenario {
     pub config: ScenarioConfig,
     pub programs: Programs,
     pub tokens: BTreeMap<String, Token>,
+    /// Creator of the canonical Manifest markets (the bootstrap's faucet),
+    /// from `PUBKEY_FAUCET` or `KEYPAIR_FAUCET` when either is set.
+    pub market_creator: Option<Pubkey>,
     seed: String,
 }
 
@@ -141,10 +144,16 @@ impl Scenario {
                 },
             );
         }
+        let market_creator = ["PUBKEY_FAUCET", "KEYPAIR_FAUCET"]
+            .into_iter()
+            .find(|env| std::env::var(env).is_ok_and(|value| !value.is_empty()))
+            .map(pubkey_from_env)
+            .transpose()?;
         let scenario = Self {
             config,
             programs,
             tokens,
+            market_creator,
             seed,
         };
         scenario.validate()?;
@@ -272,8 +281,9 @@ impl Scenario {
         out
     }
 
-    /// Address of a configured pool. Manifest markets are keypair accounts,
-    /// so they are looked up on chain (oldest first) rather than derived.
+    /// Address of a configured pool. Manifest markets are not PDAs: the
+    /// canonical one derives from its creator (the faucet), others are
+    /// looked up on chain (lowest address first).
     pub async fn pool_address(
         &self,
         chain: &ChainClient,
@@ -297,10 +307,36 @@ impl Scenario {
                 self.programs.orca_tick_spacing,
             )?),
             Venue::Manifest => {
-                manifest_dex_client::find_markets(chain, self.programs.manifest, base, quote)
-                    .await?
-                    .first()
-                    .copied()
+                // The canonical market (one account read), else the first
+                // listed one: getProgramAccounts, which not every RPC serves.
+                let canonical = match self.market_creator {
+                    Some(creator) => {
+                        manifest_dex_client::canonical_market(
+                            chain,
+                            self.programs.manifest,
+                            creator,
+                            base,
+                            quote,
+                        )
+                        .await?
+                    }
+                    None => None,
+                };
+                match canonical {
+                    Some(market) => Some(market),
+                    None => match manifest_dex_client::find_markets(
+                        chain,
+                        self.programs.manifest,
+                        base,
+                        quote,
+                    )
+                    .await
+                    {
+                        Ok(markets) => markets.first().copied(),
+                        Err(_) if self.market_creator.is_some() => None,
+                        Err(error) => return Err(error.into()),
+                    },
+                }
             }
         })
     }

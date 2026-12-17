@@ -42,8 +42,10 @@ base = { kind = "peg", target = "1.0000" }
 listen_addr = "127.0.0.1:8181"
 metrics_addr = "127.0.0.1:9181"
 
+# Discovery sweeps with getProgramAccounts, which the cluster's RPC does
+# not serve: scenario.sh passes the bootstrap's pools as curated instead.
 [router.discovery]
-enabled = true
+enabled = false
 interval_ms = 120000
 probe_amount = 1000
 

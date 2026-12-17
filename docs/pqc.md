@@ -80,15 +80,50 @@ websocket is the https URL as wss). The Doppler config defaults to `pqc`
 (`PQC_CONFIG` overrides).
 
 There is no local validator or Surfpool build that verifies ML-DSA
-signatures yet: the first end-to-end run is on the cluster. Things to check
-there first:
+signatures yet: the first end-to-end runs are on the cluster.
 
-- whether `sendTransaction` echoes the index key (the client only debug-logs
-  a different echo) and whether `getSignatureStatuses` accepts index keys;
-- v2 fees (`getFeeForMessage` on a v2 message) against what lands;
-- whether the Metaplex token metadata program is deployed (otherwise run the
-  token bootstrap with `SCENARIO_SKIP_METADATA=1`);
-- the DEX forks' behaviour with off-curve (ML-DSA) owners and payers.
+## Edgenet findings (2026-12-17)
+
+The first PQC cluster is edgenet: RPC `https://edgenet.solana.com`, websocket
+`wss://edgenet.solana.com`, gossip `edgenet.solana.com:8001`, Agave
+`5.0.0-alpha.2`, airdrops without a practical limit.
+
+Works:
+
+- an ML-DSA-44-signed v2 memo landed (3882 bytes, fee 5000 lamports);
+  `sendTransaction` echoes the BLAKE3 index key, and `getSignatureStatuses`,
+  `getTransaction` and `getSignaturesForAddress` accept it (`getTransaction`
+  returns the full ML-DSA signature in `signatures`);
+- legacy Ed25519 transactions (the Agave CLI deploys) land.
+
+Blocking or different:
+
+- **4096-byte cap at the RPC.** `sendTransaction` (with or without preflight)
+  and `simulateTransaction` reject anything over 4096 decoded bytes, the v1
+  limit (`v1::MAX_TRANSACTION_SIZE`), although v2 allows 8192
+  (`v2::MAX_TRANSACTION_SIZE`). With one ML-DSA signer that leaves ~360
+  bytes of message: the token mint transaction is 4104 bytes, and pool
+  creation and swaps are far larger. Nothing past the memo can run until
+  the cluster accepts 8192-byte v2 transactions.
+- **No account-index RPC methods.** `getProgramAccounts`,
+  `getTokenAccountsByOwner`, `getLargestAccounts` and `getTokenLargestAccounts`
+  return "Method not found". The scenario no longer needs them to come up:
+  Manifest markets sit at a canonical address (seed `mfx` + both mints'
+  leading base58 characters, created by the faucet), and on the `pqc` target
+  the router gets the bootstrap's pools as curated ones (discovery off).
+  Teardown, PnL snapshots, the janitor and chain-watch's feature poll still
+  use them and fail there.
+- **SBPF v3 only.** Deploying v0–v2 programs is disabled. Raydium builds for v3
+  with `cargo build-sbf --arch v3 --tools-version v1.57`; Orca's pinned
+  snapshot needs `ahash` 0.7.6 and 0.8.5 patched (their build scripts enable the
+  removed `stdsimd` feature) and still warns that `InitializePool(V2)`
+  overflows the 4 KiB frame, untested on v3's dynamic frames.
+- **No Metaplex** token metadata program: run the token bootstrap with
+  `SCENARIO_SKIP_METADATA=1`. The Memo program is deployed.
+
+Still to check once larger transactions land: v2 fees against
+`getFeeForMessage`, and the DEX forks with off-curve (ML-DSA) owners and
+payers.
 
 ## TODO before production
 

@@ -320,6 +320,15 @@ router_env() {
   export MTM_ROUTER__PROGRAMS__MANIFEST="$(pubkey_of KEYPAIR_MANIFEST)"
   export MTM_ROUTER__BRIDGE_MINTS="[\"$(pubkey_of PUBKEY_TOKEN_USDC_MINT)\"]"
   export MTM_ROUTER__JUPITER__PROGRAM_ID="${PUBKEY_JUPITER_FORK:-}"
+  if [[ "$target" == pqc ]]; then
+    # The PQC cluster's RPC serves no getProgramAccounts, so the router
+    # cannot discover pools: hand it the ones the bootstrap created.
+    # (Inline tables: the config loader reads env values as TOML.)
+    MTM_ROUTER__POOLS="$(jq -r '"[" + ([.pools[] | select(.address)
+      | "{venue=\"\(.venue)\",address=\"\(.address)\"}"] | join(",")) + "]"' \
+      "$state/bootstrap.json")"
+    export MTM_ROUTER__POOLS
+  fi
 }
 
 program_exists() { # pubkey → 0 deployed, 1 absent; exits on an RPC error

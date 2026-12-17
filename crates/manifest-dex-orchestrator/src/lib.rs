@@ -172,24 +172,41 @@ impl ManifestOrchestrator {
         // `.await` attributes other tasks' events to this span.
         async {
             self.validate_program().await?;
-            if !params.allow_duplicate
-                && let Some(market) = self
+            if !params.allow_duplicate {
+                // The canonical market first (one account read); then any
+                // market of the pair, where the RPC serves getProgramAccounts.
+                let canonical = self
                     .client
-                    .find_markets(params.base_mint, params.quote_mint)
-                    .await?
-                    .first()
-            {
-                info!(%market, "reusing existing Manifest market");
-                return Ok(MarketCreationOutcome {
-                    market: *market,
-                    created: None,
-                });
+                    .canonical_market(params.base_mint, params.quote_mint)
+                    .await?;
+                let existing = match canonical {
+                    Some(market) => Some(market),
+                    None => match self
+                        .client
+                        .find_markets(params.base_mint, params.quote_mint)
+                        .await
+                    {
+                        Ok(markets) => markets.first().copied(),
+                        Err(error) => {
+                            warn!(%error, "cannot list Manifest markets; creating the canonical one");
+                            None
+                        }
+                    },
+                };
+                if let Some(market) = existing {
+                    info!(%market, "reusing existing Manifest market");
+                    return Ok(MarketCreationOutcome {
+                        market,
+                        created: None,
+                    });
+                }
             }
             let created = self
                 .client
                 .create_market(CreateMarketParams {
                     base_mint: params.base_mint,
                     quote_mint: params.quote_mint,
+                    canonical: !params.allow_duplicate,
                 })
                 .await?;
             info!(market = %created.market, "Manifest market created");

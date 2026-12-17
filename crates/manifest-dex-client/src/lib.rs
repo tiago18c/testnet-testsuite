@@ -44,6 +44,54 @@ pub fn vault_address(program_id: Pubkey, market: Pubkey, mint: Pubkey) -> Pubkey
     Pubkey::find_program_address(&[b"vault", market.as_ref(), mint.as_ref()], &program_id).0
 }
 
+/// Seed of a pair's canonical market: `mfx` and the leading base58
+/// characters of both mints (32 bytes). With its creator (the payer) it
+/// fixes the market's address, so the market is found with one account read
+/// instead of `getProgramAccounts` (which not every RPC serves).
+pub fn canonical_market_seed(base_mint: &Pubkey, quote_mint: &Pubkey) -> String {
+    let (base, quote) = (base_mint.to_string(), quote_mint.to_string());
+    format!("mfx{}{}", &base[..14], &quote[..15])
+}
+
+/// Address of the pair's canonical market created by `creator`.
+pub fn canonical_market_address(
+    program_id: Pubkey,
+    creator: Pubkey,
+    base_mint: Pubkey,
+    quote_mint: Pubkey,
+) -> Pubkey {
+    spl::address_with_seed(
+        &creator,
+        &canonical_market_seed(&base_mint, &quote_mint),
+        &program_id,
+    )
+    .expect("the canonical seed is 32 bytes")
+}
+
+/// The pair's canonical market created by `creator`, if it exists (an
+/// account owned by the program at the canonical address).
+pub async fn canonical_market(
+    chain: &ChainClient,
+    program_id: Pubkey,
+    creator: Pubkey,
+    base_mint: Pubkey,
+    quote_mint: Pubkey,
+) -> Result<Option<Pubkey>> {
+    let market = canonical_market_address(program_id, creator, base_mint, quote_mint);
+    let account = chain
+        .rpc()
+        .get_account_with_commitment(
+            &market,
+            solana_commitment_config::CommitmentConfig::confirmed(),
+        )
+        .await
+        .map_err(|error| ManifestError::Rpc(error.to_string()))?
+        .value;
+    Ok(account
+        .filter(|account| account.owner == program_id)
+        .map(|_| market))
+}
+
 /// Every market of `program_id` trading `base_mint` against `quote_mint`,
 /// ordered by address.
 pub async fn find_markets(
@@ -379,6 +427,22 @@ impl ManifestClient {
         self.program_id
     }
 
+    /// The pair's canonical market created by this client's payer.
+    pub async fn canonical_market(
+        &self,
+        base_mint: Pubkey,
+        quote_mint: Pubkey,
+    ) -> Result<Option<Pubkey>> {
+        canonical_market(
+            &self.chain,
+            self.program_id,
+            self.payer(),
+            base_mint,
+            quote_mint,
+        )
+        .await
+    }
+
     pub async fn find_markets(&self, base_mint: Pubkey, quote_mint: Pubkey) -> Result<Vec<Pubkey>> {
         find_markets(&self.chain, self.program_id, base_mint, quote_mint).await
     }
@@ -402,9 +466,9 @@ impl ManifestClient {
         .await
     }
 
-    /// Create a market in a fresh keypair account. Manifest markets are not
-    /// PDAs, so this is intentionally non-idempotent; use [`find_markets`] to
-    /// locate existing ones.
+    /// Create a market at an address derived from the payer and a seed:
+    /// the pair's canonical seed, or a fresh one (Manifest markets are not
+    /// PDAs; [`find_markets`] locates every market of a pair).
     pub async fn create_market(&self, params: CreateMarketParams) -> Result<CreateMarketOutcome> {
         self.run("create_market", params.base_mint, async move {
             if params.base_mint == params.quote_mint {
@@ -439,9 +503,14 @@ impl ManifestClient {
             // The market only has to exist, owned by the program: create it
             // at an address derived from the payer and a fresh seed, so the
             // payer's signature is the only one (no market keypair to sign).
+            let seed = if params.canonical {
+                canonical_market_seed(&params.base_mint, &params.quote_mint)
+            } else {
+                spl::random_seed("manifest-market-")
+            };
             let (market, create_account) = spl::create_account_with_seed(
                 &self.payer(),
-                &spl::random_seed("manifest-market-"),
+                &seed,
                 rent,
                 book::MARKET_FIXED_SIZE as u64,
                 &self.program_id,
@@ -1094,6 +1163,9 @@ pub struct OrderSpec {
 pub struct CreateMarketParams {
     pub base_mint: Pubkey,
     pub quote_mint: Pubkey,
+    /// At the pair's canonical address ([`canonical_market_seed`]; one per
+    /// payer and pair) instead of a fresh random seed.
+    pub canonical: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2087,5 +2159,31 @@ mod batch_tests {
         ));
         assert!(result.expect_err("fails").is_stale_cancel());
         assert_eq!(*calls.borrow(), 2);
+    }
+}
+
+#[cfg(test)]
+mod canonical_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_markets_are_per_pair_and_creator() {
+        let (program, creator) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let (base, quote) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let seed = canonical_market_seed(&base, &quote);
+        assert_eq!(seed.len(), spl::MAX_SEED_LEN);
+        let market = canonical_market_address(program, creator, base, quote);
+        assert_eq!(
+            market,
+            Pubkey::create_with_seed(&creator, &seed, &program).expect("valid seed")
+        );
+        assert_ne!(
+            market,
+            canonical_market_address(program, creator, quote, base)
+        );
+        assert_ne!(
+            market,
+            canonical_market_address(program, Pubkey::new_unique(), base, quote)
+        );
     }
 }
