@@ -1,79 +1,90 @@
 [
   {
     "mainnetPubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "seed": "mtm-token-usdc",
+    "pubkeyEnv": "PUBKEY_TOKEN_USDC_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_USDC_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    "seed": "mtm-token-jup",
+    "pubkeyEnv": "PUBKEY_TOKEN_JUP_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_JUP_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+    "seed": "mtm-token-ray",
+    "pubkeyEnv": "PUBKEY_TOKEN_RAY_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_RAY_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    "seed": "mtm-token-bonk",
+    "pubkeyEnv": "PUBKEY_TOKEN_BONK_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_BONK_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+    "seed": "mtm-token-wif",
+    "pubkeyEnv": "PUBKEY_TOKEN_WIF_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_WIF_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",
+    "seed": "mtm-token-pyth",
+    "pubkeyEnv": "PUBKEY_TOKEN_PYTH_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_PYTH_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",
+    "seed": "mtm-token-jto",
+    "pubkeyEnv": "PUBKEY_TOKEN_JTO_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_JTO_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE",
+    "seed": "mtm-token-orca",
+    "pubkeyEnv": "PUBKEY_TOKEN_ORCA_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_ORCA_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof",
+    "seed": "mtm-token-render",
+    "pubkeyEnv": "PUBKEY_TOKEN_RENDER_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_RENDER_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "85VBFQZC9TZkfaptBWjvUw7YbZjy52A6mjtPGjstQAmQ",
+    "seed": "mtm-token-w",
+    "pubkeyEnv": "PUBKEY_TOKEN_W_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_W_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "TNSRxcUxoT9xBG3de7PiJyTDYu7kskLqcpddxnEJAS6",
+    "seed": "mtm-token-tnsr",
+    "pubkeyEnv": "PUBKEY_TOKEN_TNSR_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_TNSR_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   }
 ]

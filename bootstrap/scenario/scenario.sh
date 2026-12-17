@@ -184,9 +184,11 @@ fi
 bin="${CARGO_TARGET_DIR:-$root/target}/${SCENARIO_BUILD:-release}"
 build_flag=$([[ "${SCENARIO_BUILD:-release}" == release ]] && echo --release || true)
 
-pubkey_of() { # env var holding a keypair or pubkey → pubkey
+pubkey_of() { # env var holding a pubkey, an Ed25519 keypair or an ML-DSA-44 identity → pubkey
   local value="${!1:?missing secret: $1}"
-  if [[ "$value" == \[* ]]; then solana-keygen pubkey <(printf %s "$value"); else printf %s "$value"; fi
+  if [[ "$value" == \[* ]]; then solana-keygen pubkey <(printf %s "$value")
+  elif [[ "$value" == ml-dsa-44:* ]]; then "$bin/scenario" pubkey "$1"
+  else printf %s "$value"; fi
 }
 
 running() { # name → true if its pid file names a live process running that binary
@@ -284,12 +286,25 @@ janitor_incomplete="$state/janitor-incomplete"
 
 tokens() {
   # Mirrors mainnet metadata onto the target; existing mints are left alone.
-  # Call tsx directly when installed: `pnpm run` re-checks the install first.
-  local runner=(pnpm bootstrap:tokens)
-  [[ -x node_modules/.bin/tsx ]] && runner=(node_modules/.bin/tsx bootstrap/tokens/deploy.ts)
-  "${runner[@]}" --apply --skip-existing --testnet-rpc "$rpc" \
-    ${SCENARIO_TOKENS_CONFIG:+--config "$SCENARIO_TOKENS_CONFIG"} \
-    ${SCENARIO_MAINNET_RPC:+--mainnet-rpc "$SCENARIO_MAINNET_RPC"}
+  # Mints live at addresses derived from the faucet and each token's seed
+  # (createAccountWithSeed, no mint keypairs): check the PUBKEY_TOKEN_*
+  # variables against them first, exporting the unset ones.
+  local config=(${SCENARIO_TOKENS_CONFIG:+--config "$SCENARIO_TOKENS_CONFIG"})
+  local name address mismatch=()
+  while IFS='=' read -r name address; do
+    if [[ -z "${!name:-}" ]]; then
+      export "$name=$address"
+    elif [[ "$(pubkey_of "$name")" != "$address" ]]; then
+      mismatch+=("$name=$address")
+    fi
+  done < <("$bin/scenario" tokens --addresses "${config[@]}")
+  if ((${#mismatch[@]})); then
+    echo "token mints are derived from KEYPAIR_FAUCET; set ${mismatch[*]}" >&2
+    exit 1
+  fi
+  "$bin/scenario" tokens --apply --skip-existing --testnet-rpc "$rpc" "${config[@]}" \
+    ${SCENARIO_MAINNET_RPC:+--mainnet-rpc "$SCENARIO_MAINNET_RPC"} \
+    ${SCENARIO_SKIP_METADATA:+--skip-metadata}
 }
 
 router_env() {

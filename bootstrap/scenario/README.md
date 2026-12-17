@@ -253,7 +253,7 @@ Doppler `devnet` config — required:
 | `KEYPAIR_FAUCET`, `PUBKEY_FAUCET`                                                                    | the funded main wallet; fans out to every participant; teardown destination                                                                 |
 | `KEYPAIR_PROGRAM_AUTHORITY`, `PUBKEY_PROGRAM_AUTHORITY`                                              | upgrade authority of the forks and admin of the venue configs (bootstrap funds it)                                                          |
 | `KEYPAIR_TOKEN_MINT_AUTHORITY`, `KEYPAIR_TOKEN_FREEZE_AUTHORITY`, `KEYPAIR_TOKEN_METADATA_AUTHORITY` | token bootstrap authorities (sign only; the faucet pays)                                                                                    |
-| `KEYPAIR_TOKEN_{USDC,JUP,RAY}_MINT`, `PUBKEY_TOKEN_{USDC,JUP,RAY}_MINT`                              | the devnet mints (created by the token bootstrap)                                                                                           |
+| `PUBKEY_TOKEN_{USDC,JUP,RAY}_MINT` (seed-derived; no mint keypairs)                                  | the devnet mints (created by the token bootstrap)                                                                                           |
 | `KEYPAIR_RAYDIUM_CLMM`, `KEYPAIR_ORCA_WHIRLPOOL`, `KEYPAIR_MANIFEST`                                 | program-ID keypairs, reused across runs (teardown never closes the programs; an ID closed by an older teardown can never be deployed again) |
 | `KEYPAIR_ORCA_WHIRLPOOLS_CONFIG`                                                                     | the Orca config account keypair                                                                                                             |
 | `SCENARIO_SEED`                                                                                      | every maker / arb / taker wallet derives from it (no dev seed outside local)                                                                |
@@ -348,10 +348,11 @@ Takers keep the base 5 trades/min each, so offered load scales with them.
 The asset scale adds BONK, WIF, PYTH, JTO, ORCA, RENDER, W, TNSR (Binance
 feeds; mainnet metadata via `bootstrap/scenario/tokens-assets.json`), each
 on all three venues against USDC plus an Orca pool against JUP; it needs
-`KEYPAIR_TOKEN_<NAME>_MINT` / `PUBKEY_TOKEN_<NAME>_MINT`. Any overlay that
-lists its own tokens makes `scenario.sh` default
+`PUBKEY_TOKEN_<NAME>_MINT` (seed-derived from the faucet: `scenario tokens
+--addresses` prints them, and `scenario.sh` exports the unset ones). Any
+overlay that lists its own tokens makes `scenario.sh` default
 `SCENARIO_TOKENS_CONFIG` to that file. Those 11 tokens are the catalog: a
-token outside it needs Doppler mint keys first.
+token outside it needs an entry (seed) in that file first.
 
 ```sh
 just scenario-overlays                               # every preset
@@ -665,7 +666,7 @@ open, so the asset scale (39 pools) locks proportionally more.
 
 | Variable                                                                                                                                                     | Used by                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `KEYPAIR_TOKEN_{BONK,WIF,PYTH,JTO,ORCA,RENDER,W,TNSR}_MINT`, `PUBKEY_TOKEN_*_MINT` **(new, asset scale only)**                                               | mint keypairs for the added assets                                                                                 |
+| `PUBKEY_TOKEN_{BONK,WIF,PYTH,JTO,ORCA,RENDER,W,TNSR}_MINT` **(new, asset scale only; seed-derived)**                                                         | mint keypairs for the added assets                                                                                 |
 | `SCENARIO_RPC_URL`, `SCENARIO_WS_URL` **(new, optional)**                                                                                                    | dedicated RPC for the scenario (Helius, key in the URL); the WS URL defaults to the HTTP one with `wss`            |
 | `CHAIN_WATCH_RPC_URL`, `CHAIN_WATCH_WS_URL` **(new, optional)**                                                                                              | chain-watch's own endpoint; unset, it shares `SCENARIO_RPC_URL`                                                    |
 | `SCENARIO_SEED` **(new)**                                                                                                                                    | secret all maker/arb/taker wallets derive from (`prd` required; `dev` optional — the local profile has a dev seed) |

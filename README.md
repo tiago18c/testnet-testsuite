@@ -69,15 +69,23 @@ need secrets: `doppler run -- just up testnet`.
 
 ## Token bootstrap
 
-`bootstrap/tokens/config.json` declares each mainnet mint and the names of the
-environment variables that contain the required Solana keypairs. The deployment script
-reads the mainnet mint and Metaplex metadata, then creates a classic SPL Token
-mint and Metaplex metadata PDA on Solana testnet.
+`bootstrap/tokens/config.json` declares each mainnet mint, the seed its testnet
+mint is derived from, the variable that address is published under, and the
+variables holding the authorities. `scenario tokens` reads the mainnet mint and
+Metaplex metadata, then creates a classic SPL Token mint and Metaplex metadata
+PDA on the target cluster.
 
-It never reads local keypair files and never prints secret material. The fee
-payer defaults to `KEYPAIR_FAUCET`; mint and metadata authorities sign only the
-operations that require them. All configured keypairs must be JSON-encoded
-Solana secret-key byte arrays in Doppler.
+Mints are created with `CreateAccountWithSeed` at
+`sha256(KEYPAIR_FAUCET address || seed || Token program)`: no mint keypair
+exists, and the address is known before the mint is. Signers are ML-DSA-44
+identities (`ml-dsa-44:<hex seed>`, from `scenario keygen`), whose signatures
+take 3734 of a v2 transaction's 8192 bytes, so each token takes two
+transactions: the faucet creates and initializes the mint, then the faucet and
+the mint authority create the metadata. The metadata authority becomes its
+update authority without signing. A mint whose metadata never landed is
+finished by the next run with `--skip-existing`.
+
+It never reads local key files and never prints secret material.
 
 The production recipe defaults to a read-only dry run:
 
@@ -86,20 +94,20 @@ just bootstrap-tokens
 ```
 
 The Justfile injects those variables using Doppler project `testnet-testsuite`
-and configuration `prd`. To submit the simulated deployment, pass `--apply`:
+and configuration `prd`. To create the tokens, pass `--apply`; to print the
+`PUBKEY_TOKEN_*_MINT` values to publish, `--addresses`:
 
 ```sh
 just bootstrap-tokens --apply
+just bootstrap-tokens --addresses
 ```
 
-Optional flags are `--config <path>`, `--mainnet-rpc <url>`, and
-`--testnet-rpc <url>`. `--payer-keypair-env <name>` selects the injected fee
-payer and defaults to `KEYPAIR_FAUCET`. Both RPC defaults are Solana public
-endpoints.
+Optional flags are `--config <path>`, `--mainnet-rpc <url>`,
+`--testnet-rpc <url>`, `--skip-existing`, `--skip-metadata` (a cluster without
+Metaplex) and `--payer-keypair-env <name>` (defaults to `KEYPAIR_FAUCET`). Both
+RPC defaults are Solana public endpoints.
 
-The dev recipe always adds `--apply`. With a local Surfpool running, the exact
-command below creates the configured JUP, RAY, and USDC mints and pays rent from
-the airdropped faucet instead of the mint authority:
+The dev recipe always adds `--apply`:
 
 ```sh
 just bootstrap-tokens-dev \
@@ -107,10 +115,10 @@ just bootstrap-tokens-dev \
   --testnet-rpc http://localhost:8899
 ```
 
-The script deliberately creates a zero-supply mint. Recreating a mainnet supply
+The tool deliberately creates a zero-supply mint. Recreating a mainnet supply
 requires an explicit recipient and distribution policy, neither of which belongs
-in this bootstrap configuration. The dry-run report includes the original supply
-for audit purposes.
+in this bootstrap configuration. The dry-run report includes the source decimals
+and metadata for audit purposes.
 
 ## Raydium CLMM client
 

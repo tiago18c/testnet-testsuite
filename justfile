@@ -230,11 +230,13 @@ test-janitor:
 
 # --- token bootstrap (doppler-managed secrets) ----------------------------------
 
+# Mints are seed-derived from KEYPAIR_FAUCET; `-- --addresses` prints the
+# PUBKEY_TOKEN_* values to publish.
 bootstrap-tokens *ARGS:
-    doppler run --project testnet-testsuite --config prd -- pnpm bootstrap:tokens {{ARGS}}
+    doppler run --project testnet-testsuite --config prd -- cargo run -q -p scenario -- tokens {{ARGS}}
 
 bootstrap-tokens-dev *ARGS:
-    doppler run --project testnet-testsuite --config dev -- pnpm bootstrap:tokens --apply {{ARGS}}
+    doppler run --project testnet-testsuite --config dev -- cargo run -q -p scenario -- tokens --apply {{ARGS}}
 
 # Create every unordered pair of mints supplied with repeated --mint flags.
 raydium-clmm-create-pools *ARGS:

@@ -1,23 +1,26 @@
 [
   {
     "mainnetPubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "seed": "mtm-token-usdc",
+    "pubkeyEnv": "PUBKEY_TOKEN_USDC_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_USDC_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    "seed": "mtm-token-jup",
+    "pubkeyEnv": "PUBKEY_TOKEN_JUP_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_JUP_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   },
   {
     "mainnetPubkey": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+    "seed": "mtm-token-ray",
+    "pubkeyEnv": "PUBKEY_TOKEN_RAY_MINT",
     "mintAuthority": "KEYPAIR_TOKEN_MINT_AUTHORITY",
     "freezeAuthority": "KEYPAIR_TOKEN_FREEZE_AUTHORITY",
-    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY",
-    "mint": "KEYPAIR_TOKEN_RAY_MINT"
+    "metadataAuthority": "KEYPAIR_TOKEN_METADATA_AUTHORITY"
   }
 ]

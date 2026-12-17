@@ -41,7 +41,7 @@ export DOPPLER_CONFIG=prd
 
 ### Token Bootstrap
 
-The [token bootstrap config](./bootstrap/tokens/config.json) defines token configuration and metadata to pull from mainnet for the local deployment.
+The [token bootstrap config](./bootstrap/tokens/config.json) defines token configuration and metadata to pull from mainnet for the local deployment. Mint addresses are seed-derived from `KEYPAIR_FAUCET` (see the README's token bootstrap section); `just bootstrap-tokens --addresses` prints the `PUBKEY_TOKEN_*_MINT` values to set.
 Bootstrap the token deployment on surfpool by running:
 
 ```sh

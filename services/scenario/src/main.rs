@@ -15,6 +15,7 @@ mod pnl;
 mod rpc;
 mod settle;
 mod teardown;
+mod tokens;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -182,6 +183,13 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Mirror mainnet tokens (decimals, Metaplex metadata, zero supply)
+    /// onto the target, at seed-derived mint addresses. Reads no scenario
+    /// config.
+    Tokens(tokens::TokensArgs),
+    /// Print the address held by a variable: a base58 address, an
+    /// identity or an Ed25519 keypair (never echoes a secret). Offline.
+    Pubkey { env: String },
     /// Estimate the load a preset, spec or overlay offers. Offline.
     Estimate(compose::EstimateArgs),
 }
@@ -233,6 +241,11 @@ async fn main() -> Result<()> {
         Command::Overlay(args) => return compose::overlay(args).await,
         Command::Estimate(args) => return compose::estimate_cmd(args),
         Command::Keygen { out } => return keygen(out.as_deref()),
+        Command::Tokens(args) => return tokens::run(args).await,
+        Command::Pubkey { env } => {
+            println!("{}", mtm_scenario::pubkey_from_env(&env)?);
+            return Ok(());
+        }
         command => command,
     };
     let cfg: AppConfig = mtm_common::config::load().map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -382,7 +395,11 @@ async fn main() -> Result<()> {
             );
             teardown::leftovers(&chain, &rpc, &scenario, &keys).await?
         }
-        Command::Overlay(_) | Command::Estimate(_) | Command::Keygen { .. } => {
+        Command::Overlay(_)
+        | Command::Estimate(_)
+        | Command::Keygen { .. }
+        | Command::Tokens(_)
+        | Command::Pubkey { .. } => {
             unreachable!("handled before the config loads")
         }
     };
