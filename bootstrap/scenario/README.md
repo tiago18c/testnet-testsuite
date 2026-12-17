@@ -241,9 +241,10 @@ SCENARIO_JANITOR=1 SCENARIO_SWEEP_OPERATORS=1 \
   SCENARIO_JANITOR_SO=target/janitor/devnet/janitor.so NO_DNA=1 just scenario-teardown-devnet
 ```
 
-The faucet (`KEYPAIR_FAUCET`) is the one wallet to fund: it pays every
-deploy, funds every participant and the program authority, and teardown
-sweeps everything back into it. On devnet SOL comes from rate-limited
+The faucet (`KEYPAIR_FAUCET`) is the one wallet to fund: it funds every
+participant and the program authority (which pays its own deploys: the Agave
+CLI cannot sign with the ML-DSA faucet), and teardown sweeps everything back
+into it. On devnet SOL comes from rate-limited
 airdrops, so fund it before the run (see the budget below).
 
 Doppler `devnet` config — required:
@@ -285,6 +286,26 @@ re-centres, up to ~0.22 SOL/h); everyone else pays fees only.
 Checked on 2026-10-15: devnet runs Agave 4.4 with SIMD-0500 inactive (the v0
 Raydium/Orca forks still deploy) and SBPF v3 deployment active (Manifest and
 the janitor), and Metaplex Token Metadata is deployed there.
+
+### PQC cluster
+
+The PQC community cluster (v2 transactions, ML-DSA-44 identities) with a
+deliberately small profile, `config/scenario-pqc.toml`: early findings, not
+load. See [docs/pqc.md](../../docs/pqc.md) for the design, the key format and
+what to check on the first run.
+
+```sh
+export SCENARIO_RPC_URL=https://<cluster rpc>   # required: no public endpoint
+NO_DNA=1 just scenario-deploy-pqc
+NO_DNA=1 just scenario-pqc
+NO_DNA=1 just scenario-status-pqc
+NO_DNA=1 just scenario-teardown-pqc
+```
+
+The Doppler config is `pqc` (`PQC_CONFIG=<name>` overrides) with the devnet
+variables, except that `KEYPAIR_FAUCET` and the token authorities are
+ML-DSA-44 identities (`scenario keygen`). TODO (production): that config does
+not exist yet.
 
 ## PnL
 

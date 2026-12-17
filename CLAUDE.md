@@ -32,8 +32,12 @@ teardown janitor in `programs/janitor` (Pyth pull oracle instead of a custom one
   the agreed design + per-source ingestion rules.
 - Solana deps: granular crates only (solana-rpc-client etc.) — the
   solana-sdk/solana-client meta-crates have unresolvable version conflicts at 4.x.
-  Keep the solana-rpc-client floor at 4.2.1 (4.1.x resolves a broken wincode mix)
-  and pin majors to match the Agave 4.x CLI.
+  PQC branches (`pqc/*`): the workspace runs on the blueshift-gg solana-sdk
+  `transaction-v2` fork via `[patch.crates-io]` at a pinned git rev (rpc-client
+  4.5.1, rustc 1.99); `solana-rpc-client` and `solana-vote` are vendored with
+  small v2-signature patches (vendor/README.md). Every transaction is v2, long-lived
+  identities are ML-DSA-44 (8192-byte envelope, 3734 bytes per ML-DSA signature);
+  new accounts use createAccountWithSeed, not a second keypair signer. See docs/pqc.md.
 - On-chain programs live under `programs/` (the janitor is Pinocchio, in its own
   workspace built with `cargo-build-sbf`), each with a `<name>-interface` crate in
   `crates/` shared by the program and off-chain code.

@@ -373,6 +373,32 @@ mod tests {
         }
     }
 
+    /// The PQC profile: deliberately small (low throughput, early findings),
+    /// no dev seed, and every participant passes the start-up checks.
+    #[test]
+    fn pqc_profile_is_small_and_valid() {
+        use serde::Deserialize;
+        #[derive(Deserialize)]
+        struct Profile {
+            scenario: ScenarioConfig,
+        }
+        let path = format!(
+            "{}/../../config/scenario-pqc.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).expect("profile exists");
+        let scenario = toml::from_str::<Profile>(&text).expect("parses").scenario;
+        assert!(scenario.dev_seed.is_none());
+        assert!(scenario.makers.len() <= 5);
+        for maker in &scenario.makers {
+            maker.validate().expect("maker");
+        }
+        let flow = scenario.flow.as_ref().expect("flow");
+        flow.validate().expect("flow");
+        assert!(flow.takers <= 2);
+        scenario.arb.as_ref().expect("arb").validate().expect("arb");
+    }
+
     /// Every generated scale overlay, layered over scenario-local the way
     /// the config loader does (tables merge, arrays replace), parses and
     /// passes the config checks the services run at start.

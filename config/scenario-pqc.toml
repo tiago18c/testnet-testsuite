@@ -1,0 +1,188 @@
+# Profile: scenario-pqc — the market-making scenario on the PQC community
+# cluster (SIMD-0759 v2 transactions, ML-DSA-44 identities). Layered over
+# default.toml; select with MTM_PROFILE=scenario-pqc (`scenario.sh up pqc`).
+#
+# Low throughput on purpose: the goal is early findings on the new transaction
+# format and signature scheme (sizes, fees, status lookups, program behaviour
+# with off-curve signers), not load. One maker per strategy and venue on a
+# single pair, two takers at a couple of swaps a minute, a 2-leg searcher.
+# Every ML-DSA signature costs 3734 of a transaction's 8192 bytes, so this
+# profile also exercises the paths that pack multi-signer transactions.
+#
+# No public endpoint yet: scenario.sh requires SCENARIO_RPC_URL (and
+# SCENARIO_WS_URL unless the websocket is the https URL as wss). No dev seed
+# (SCENARIO_SEED must come from the environment). SOL targets follow the
+# devnet profile: cluster SOL is likely faucet-limited.
+
+[rpc]
+# Unknown rate limits: start as conservative as the public endpoints.
+max_in_flight = 8
+
+# --- oracle: keyless external prices -------------------------------------------
+
+[oracle]
+listen_addr = "127.0.0.1:8180"
+metrics_addr = "127.0.0.1:9180"
+
+[[oracle.underlyings]]
+symbol = "JUP/USDT"
+binance_symbol = "JUPUSDT"
+
+[[oracle.instruments]]
+symbol = "JUP/USD"
+base = { kind = "underlying", feed = "JUP/USDT" }
+
+[[oracle.instruments]]
+symbol = "USDC/USD"
+base = { kind = "peg", target = "1.0000" }
+
+# --- router ---------------------------------------------------------------------
+
+[router]
+listen_addr = "127.0.0.1:8181"
+metrics_addr = "127.0.0.1:9181"
+
+[router.discovery]
+enabled = true
+interval_ms = 120000
+probe_amount = 1000
+
+[mm]
+metrics_addr = "127.0.0.1:9182"
+
+[flow]
+metrics_addr = "127.0.0.1:9183"
+
+[scenario]
+seed_env = "SCENARIO_SEED"
+oracle_url = "http://127.0.0.1:8180"
+router_url = "http://127.0.0.1:8181"
+max_price_age_ms = 15000
+
+[scenario.programs]
+raydium_clmm = "KEYPAIR_RAYDIUM_CLMM"
+orca_whirlpool = "KEYPAIR_ORCA_WHIRLPOOL"
+orca_whirlpools_config = "KEYPAIR_ORCA_WHIRLPOOLS_CONFIG"
+manifest = "KEYPAIR_MANIFEST"
+raydium_amm_config_index = 0
+orca_tick_spacing = 64
+
+[[scenario.tokens]]
+name = "USDC"
+mint_env = "PUBKEY_TOKEN_USDC_MINT"
+oracle_symbol = "USDC/USD"
+
+[[scenario.tokens]]
+name = "JUP"
+mint_env = "PUBKEY_TOKEN_JUP_MINT"
+oracle_symbol = "JUP/USD"
+
+# JUP/USDC on every venue: each program sees v2 transactions from ML-DSA
+# signers, and the searcher has 2-leg cycles across them.
+[[scenario.pools]]
+venue = "manifest"
+base = "JUP"
+quote = "USDC"
+
+[[scenario.pools]]
+venue = "orca-whirlpool"
+base = "JUP"
+quote = "USDC"
+
+[[scenario.pools]]
+venue = "raydium-clmm"
+base = "JUP"
+quote = "USDC"
+
+# --- makers: one per strategy and venue -------------------------------------
+
+[[scenario.makers]]
+name = "clob-jup"
+sol = "0.1"
+venue = "manifest"
+base = "JUP"
+quote = "USDC"
+interval_ms = 20000
+inventory = { JUP = "60000", USDC = "20000" }
+strategy = { kind = "clob-ladder", levels = 3, spread_bps = 15, step_bps = 10, level_size = "1500", refresh_bps = 10 }
+
+[[scenario.makers]]
+name = "lp-orca-jup"
+sol = "0.3"
+venue = "orca-whirlpool"
+base = "JUP"
+quote = "USDC"
+interval_ms = 30000
+inventory = { JUP = "40000", USDC = "15000" }
+strategy = { kind = "clmm-range", width_bps = 600, recenter_bps = 200, position_usd = "20000" }
+
+[[scenario.makers]]
+name = "lp-raydium-jup"
+sol = "0.75"
+venue = "raydium-clmm"
+base = "JUP"
+quote = "USDC"
+interval_ms = 30000
+inventory = { JUP = "30000", USDC = "12000" }
+strategy = { kind = "clmm-range", width_bps = 800, recenter_bps = 250, position_usd = "15000" }
+
+[[scenario.makers]]
+name = "arb-orca-jup"
+sol = "0.1"
+venue = "orca-whirlpool"
+base = "JUP"
+quote = "USDC"
+interval_ms = 20000
+inventory = { JUP = "30000", USDC = "10000" }
+strategy = { kind = "pool-arb", threshold_bps = 10, max_trade_usd = "3000" }
+
+[[scenario.makers]]
+name = "arb-raydium-jup"
+sol = "0.1"
+venue = "raydium-clmm"
+base = "JUP"
+quote = "USDC"
+interval_ms = 20000
+inventory = { JUP = "30000", USDC = "10000" }
+strategy = { kind = "pool-arb", threshold_bps = 10, max_trade_usd = "3000" }
+
+# --- uninformed flow ------------------------------------------------------------
+
+[scenario.hedge]
+threshold_bps = 2000
+cost_bps = 10
+min_usd = "50"
+
+[scenario.flow]
+takers = 2
+rate_per_min = 2.0
+median_usd = 150.0
+sigma = 1.0
+large_probability = 0.05
+large_multiplier = 20.0
+exact_out_probability = 0.1
+slippage_bps = 150
+pairs = [["JUP", "USDC"]]
+inventory = { JUP = "60000", USDC = "25000" }
+sol = "0.1"
+refill_below_ratio = "0.25"
+rng_seed = 7
+
+# --- cross-venue arbitrage ------------------------------------------------------
+
+[arb]
+metrics_addr = "127.0.0.1:9184"
+
+[scenario.arb]
+poll_ms = 10000
+debounce_ms = 500
+
+[[scenario.arb.bots]]
+name = "searcher"
+start_tokens = ["USDC", "JUP"]
+max_legs = 2
+min_profit_usd = "0.50"
+max_trade_usd = "3000"
+leg_slippage_bps = 5
+inventory = { USDC = "20000", JUP = "50000" }
+sol = "0.1"

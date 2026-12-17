@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 # Run the market-making scenario: oracle → bootstrap → router → makers → flow + arb.
 #
-#   scenario.sh deploy [local|devnet|testnet]  deploy the three DEX fork artifacts and record
+#   scenario.sh deploy [local|devnet|testnet|pqc]  deploy the three DEX fork artifacts and record
 #                                       their hashes (bootstrap/scenario/programs-<target>.lock);
 #                                       a deployed program not running its recorded code
 #                                       (e.g. left as the janitor) is refused, or upgraded
 #                                       to the artifact with SCENARIO_UPGRADE_PROGRAMS=1
-#   scenario.sh up [local|devnet|testnet]      build, check every DEX program runs its recorded
+#   scenario.sh up [local|devnet|testnet|pqc]      build, check every DEX program runs its recorded
 #                                       code (by hash), start every service, bootstrap
-#   scenario.sh bootstrap [local|devnet|testnet]   tokens + pools + wallet top-ups only
-#   scenario.sh status [local|devnet|testnet]  pools, wallets, processes
+#   scenario.sh bootstrap [local|devnet|testnet|pqc]   tokens + pools + wallet top-ups only
+#   scenario.sh status [local|devnet|testnet|pqc]  pools, wallets, processes
 #   scenario.sh observe                 Prometheus :9190 + Grafana :3100 (dashboard
 #                                       "mtm — market-making scenario")
-#   scenario.sh watch [local|devnet|testnet]  chain-watch alone (API :8183, metrics :9185):
+#   scenario.sh watch [local|devnet|testnet|pqc]  chain-watch alone (API :8183, metrics :9185):
 #                                       slots, blocks, versions, feature gates into
 #                                       .scenario/runs/<run id>/run.db. `up` starts it too.
 #                                       CHAIN_WATCH_RPC_URL / CHAIN_WATCH_WS_URL (Doppler)
 #                                       override the scenario RPC for it; SCENARIO_RUN_ID
 #                                       names the run (default <target>-<UTC time>).
-#   scenario.sh snapshot FILE [local|devnet|testnet]   participant holdings at oracle prices
-#   scenario.sh report START END [local|devnet|testnet] PnL, transactions, trades between snapshots
-#   scenario.sh measure NAME SECONDS [local|devnet|testnet] snapshot → sample load → snapshot → report
+#   scenario.sh snapshot FILE [local|devnet|testnet|pqc]   participant holdings at oracle prices
+#   scenario.sh report START END [local|devnet|testnet|pqc] PnL, transactions, trades between snapshots
+#   scenario.sh measure NAME SECONDS [local|devnet|testnet|pqc] snapshot → sample load → snapshot → report
 #                                       into .scenario/runs/NAME-{t0,t1,load,report}.json
 #
 # SCENARIO_SCALE=<name> layers config/scale-<name>.toml over the profile: a
@@ -32,7 +32,7 @@
 # bootstrap/scenario/tokens-assets.json.
 #   scenario.sh down                    stop every service started by `up`/`observe`
 #                                       (TERM, then KILL after 30 s)
-#   scenario.sh teardown [local|devnet|testnet]  stop the scenario services, unwind every
+#   scenario.sh teardown [local|devnet|testnet|pqc]  stop the scenario services, unwind every
 #                                       participant, sweep all SOL to the faucet, and
 #                                       write .scenario/{teardown,leftovers}.json
 #                                       (rent still locked in pools, markets, …).
@@ -91,9 +91,9 @@ if [[ "${1:-}" == supervise ]]; then
   supervise "$@"
 fi
 
-usage() { echo "usage: $0 {deploy|up|bootstrap|observe|watch|status|down} [local|devnet|testnet]" \
+usage() { echo "usage: $0 {deploy|up|bootstrap|observe|watch|status|down} [local|devnet|testnet|pqc]" \
   "| snapshot FILE [target] | report START END [target] | measure NAME SECONDS [target]" >&2; exit 2; }
-is_target() { [[ "$1" == local || "$1" == devnet || "$1" == testnet ]]; }
+is_target() { [[ "$1" == local || "$1" == devnet || "$1" == testnet || "$1" == pqc ]]; }
 
 # Positional arguments, checked strictly: a forgotten operand must not shift
 # the target into its place (e.g. `measure x10 testnet` running locally).
@@ -133,7 +133,14 @@ case "$target" in
     export MTM_PROFILE=scenario-testnet
     rpc="${SCENARIO_RPC_URL:-https://api.testnet.solana.com}"
     ;;
-  *) echo "unknown target: $target (local|devnet|testnet)" >&2; exit 2 ;;
+  pqc)
+    # The PQC community cluster (SIMD-0759 v2 transactions, ML-DSA-44
+    # signers): a low-throughput profile for early findings, not load. It has
+    # no public endpoint yet, so the RPC must be given.
+    export MTM_PROFILE=scenario-pqc
+    rpc="${SCENARIO_RPC_URL:?the pqc target needs SCENARIO_RPC_URL (and SCENARIO_WS_URL unless it is the https URL as wss)}"
+    ;;
+  *) echo "unknown target: $target (local|devnet|testnet|pqc)" >&2; exit 2 ;;
 esac
 # The scale `up` started at, so later commands resolve the same participants
 # (a snapshot or report at another scale reads a different wallet set). Unset,
@@ -424,14 +431,16 @@ janitor() (
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   if [[ -d /dev/shm && -w /dev/shm ]]; then dir="$(mktemp -d /dev/shm/kp.XXXXXX)"; else dir="$(mktemp -d)"; fi
+  # The Agave CLI signs Ed25519 only, and the faucet is an ML-DSA identity:
+  # the (Ed25519) program authority pays for its own deploys and upgrades.
   printf %s "${KEYPAIR_PROGRAM_AUTHORITY:?missing secret}" >"$dir/authority.json"
-  printf %s "${KEYPAIR_FAUCET:?missing secret}" >"$dir/faucet.json"
   flags=()
   [[ "$target" == local ]] && flags+=(--use-rpc)
   upgrade() { # keypair var, artifact
     printf %s "${!1:?missing secret: $1}" >"$dir/program.json"
+    fund_deploy "$2"
     solana program deploy -u "$rpc" "${flags[@]}" --program-id "$dir/program.json" \
-      --upgrade-authority "$dir/authority.json" --fee-payer "$dir/faucet.json" "$2" >&2 </dev/null
+      --upgrade-authority "$dir/authority.json" --fee-payer "$dir/authority.json" "$2" >&2 </dev/null
   }
   live=0
   while IFS= read -r spec; do
@@ -462,6 +471,17 @@ janitor() (
   rm -f "$janitor_incomplete"
 )
 
+fund_deploy() { # artifact: top the program authority up to what deploying it needs
+  # The Agave CLI signs Ed25519 only, so the program authority (not the
+  # ML-DSA faucet) pays: the buffer and the program data account (rent for
+  # the artifact twice, default rent: 6960 lamports per byte with the 128-byte
+  # account overhead) plus 0.1 SOL of write fees. The buffer is refunded
+  # after the deploy. The faucet tops it up; extra SOL stays on the authority.
+  local bytes
+  bytes="$(stat -c %s "$1")"
+  "$bin/scenario" fund-authority --lamports $(( 2 * (bytes + 128 + 64) * 6960 + 100000000 )) >/dev/null
+}
+
 program_closed() { # pubkey → 0 if it is an upgradeable program that was closed
   # A closed program keeps its account (so program_exists says yes) but can
   # never be deployed to or upgraded again.
@@ -489,8 +509,9 @@ deploy() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
   if [[ -d /dev/shm && -w /dev/shm ]]; then dir="$(mktemp -d /dev/shm/kp.XXXXXX)"; else dir="$(mktemp -d)"; fi
+  # The Agave CLI signs Ed25519 only, and the faucet is an ML-DSA identity:
+  # the (Ed25519) program authority pays for its own deploys and upgrades.
   printf %s "${KEYPAIR_PROGRAM_AUTHORITY:?missing secret}" >"$dir/authority.json"
-  printf %s "${KEYPAIR_FAUCET:?missing secret}" >"$dir/faucet.json"
   flags=()
   [[ "$target" == local ]] && flags+=(--use-rpc) # Surfpool has no TPU/QUIC
   while IFS= read -r spec; do
@@ -512,8 +533,9 @@ deploy() (
       echo "$var: upgrading to $so"
     fi
     printf %s "${!var:?missing secret: $var}" >"$dir/program.json"
+    fund_deploy "$so"
     solana program deploy -u "$rpc" "${flags[@]}" --program-id "$dir/program.json" \
-      --upgrade-authority "$dir/authority.json" --fee-payer "$dir/faucet.json" "$so" </dev/null
+      --upgrade-authority "$dir/authority.json" --fee-payer "$dir/authority.json" "$so" </dev/null
   done < <(artifacts)
   # Every program now runs its expected code: record the hashes, so `up`
   # verifies without the artifacts (commit the lock for a shared target).

@@ -190,6 +190,18 @@ enum Command {
     /// Print the address held by a variable: a base58 address, an
     /// identity or an Ed25519 keypair (never echoes a secret). Offline.
     Pubkey { env: String },
+    /// Top the program authority up to `--lamports` from the faucet: the
+    /// Agave CLI cannot sign with the ML-DSA faucet, so the (Ed25519)
+    /// authority pays for its own deploys and upgrades.
+    FundAuthority {
+        #[arg(long)]
+        lamports: u64,
+        #[arg(long, default_value = "KEYPAIR_FAUCET")]
+        faucet_keypair_env: String,
+        /// An address, an identity or a keypair.
+        #[arg(long, default_value = "KEYPAIR_PROGRAM_AUTHORITY")]
+        authority_env: String,
+    },
     /// Estimate the load a preset, spec or overlay offers. Offline.
     Estimate(compose::EstimateArgs),
 }
@@ -277,6 +289,16 @@ async fn main() -> Result<()> {
         };
         let report =
             janitor::check_programs(&rpc, programs, janitor_so.as_deref(), &options).await?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if let Command::FundAuthority {
+        lamports,
+        faucet_keypair_env,
+        authority_env,
+    } = &command
+    {
+        let report = fund_authority(&chain, faucet_keypair_env, authority_env, *lamports).await?;
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
@@ -402,9 +424,40 @@ async fn main() -> Result<()> {
         | Command::Pubkey { .. } => {
             unreachable!("handled before the config loads")
         }
+        Command::FundAuthority { .. } => unreachable!("handled before the scenario resolves"),
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
+}
+
+async fn fund_authority(
+    chain: &ChainClient,
+    faucet_env: &str,
+    authority_env: &str,
+    target: u64,
+) -> Result<Value> {
+    let faucet = signer_from_environment(faucet_env)?;
+    let authority = mtm_scenario::pubkey_from_env(authority_env)?;
+    let balance = chain
+        .rpc()
+        .get_balance(&authority)
+        .await
+        .context("reading the program authority's balance")?;
+    let mut sent = 0;
+    if balance < target {
+        sent = target - balance;
+        let transfer = mtm_dex_harness::spl::system_transfer(&faucet.pubkey(), &authority, sent);
+        chain
+            .submit(
+                vec![transfer],
+                faucet.as_ref(),
+                &[],
+                mtm_chain::SubmissionConfig::default(),
+            )
+            .await
+            .context("funding the program authority")?;
+    }
+    Ok(json!({ "authority": authority.to_string(), "balance": balance, "sent": sent }))
 }
 
 fn keygen(out: Option<&std::path::Path>) -> Result<()> {

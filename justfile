@@ -194,6 +194,14 @@ scenario-devnet: (scenario-with DEVNET_CONFIG "devnet" "up")
 scenario-status-devnet: (scenario-with DEVNET_CONFIG "devnet" "status")
 scenario-teardown-devnet: (scenario-with DEVNET_CONFIG "devnet" "teardown")
 
+# PQC community cluster (v2 transactions, ML-DSA-44 identities), low throughput,
+# under the Doppler config PQC_CONFIG; SCENARIO_RPC_URL must name the cluster RPC.
+PQC_CONFIG := env_var_or_default("PQC_CONFIG", "pqc")
+scenario-deploy-pqc: (scenario-with PQC_CONFIG "pqc" "deploy")
+scenario-pqc: (scenario-with PQC_CONFIG "pqc" "up")
+scenario-status-pqc: (scenario-with PQC_CONFIG "pqc" "status")
+scenario-teardown-pqc: (scenario-with PQC_CONFIG "pqc" "teardown")
+
 # Deploy the forks, bootstrap and run every service, then start observability.
 scenario-dev: scenario-deploy-dev scenario-up-dev scenario-observe
 
