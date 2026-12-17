@@ -270,8 +270,8 @@ impl Spec {
         }
         pairs.extend(self.crosses.iter().cloned());
         let extra = self.extra_tokens();
-        for chunk in extra.chunks_exact(2) {
-            pairs.push((chunk[0].to_owned(), chunk[1].to_owned()));
+        for [base, quote] in extra.as_chunks::<2>().0 {
+            pairs.push(((*base).to_owned(), (*quote).to_owned()));
         }
         pairs
     }

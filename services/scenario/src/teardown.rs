@@ -14,17 +14,14 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use base64::Engine;
 use futures::StreamExt;
-use mtm_chain::{ChainClient, SubmissionConfig};
+use mtm_chain::{ChainClient, SubmissionConfig, TxSigner};
 use mtm_dex_harness::spl;
 use mtm_scenario::{Scenario, Strategy, Venue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solana_commitment_config::CommitmentConfig;
-use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_instruction::{AccountMeta, Instruction};
-use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use tracing::{info, warn};
 
 use crate::rpc::JsonRpc;
@@ -41,16 +38,16 @@ const METAPLEX: Pubkey = Pubkey::from_str_const("metaqbxxUerdq28cj1RbAWkYQm3ybzj
 const NATIVE_MINT: Pubkey = Pubkey::from_str_const("So11111111111111111111111111111111111111112");
 const LAMPORTS_PER_SOL: f64 = 1e9;
 
-type SharedSigner = Arc<dyn Signer + Send + Sync>;
+type SharedSigner = Arc<dyn TxSigner>;
 
 /// Every participant wallet with its keypair (the role is the wallet's
 /// derivation label).
-fn participants(scenario: &Scenario) -> Vec<(String, Keypair)> {
+fn participants(scenario: &Scenario) -> Vec<(String, SharedSigner)> {
     scenario
         .participants()
         .into_iter()
         .map(|p| {
-            let wallet = scenario.wallet(&p.role);
+            let wallet: SharedSigner = Arc::new(scenario.wallet(&p.role));
             (p.role, wallet)
         })
         .collect()
@@ -65,27 +62,14 @@ fn submission(compute_unit_limit: u32) -> SubmissionConfig {
     }
 }
 
-/// What the cluster charges for `instructions` as `submit` sends them
-/// (compute-budget instructions first), from `getFeeForMessage`: correct
-/// with or without a priority fee.
+/// What the cluster charges for `instructions` as `submit` sends them.
 async fn fee_for(
     chain: &ChainClient,
     payer: &Pubkey,
     instructions: &[Instruction],
     config: SubmissionConfig,
 ) -> Result<u64> {
-    let mut all = vec![
-        ComputeBudgetInstruction::set_compute_unit_limit(config.compute_unit_limit),
-        ComputeBudgetInstruction::set_compute_unit_price(config.compute_unit_price_micro_lamports),
-    ];
-    all.extend_from_slice(instructions);
-    let blockhash = chain.rpc().get_latest_blockhash().await?;
-    let message = solana_message::Message::new_with_blockhash(&all, Some(payer), &blockhash);
-    chain
-        .rpc()
-        .get_fee_for_message(&message)
-        .await
-        .context("getFeeForMessage")
+    chain.fee_for(payer, instructions, config).await
 }
 
 /// Close every maker's venue exposure so its tokens are back in its wallet.
@@ -320,7 +304,7 @@ async fn sweep(
     chain: &ChainClient,
     rpc: &JsonRpc,
     scenario: &Scenario,
-    wallet: &Keypair,
+    wallet: &dyn TxSigner,
     treasury: &Pubkey,
 ) -> Result<Sweep> {
     let owner = wallet.pubkey();
@@ -380,12 +364,12 @@ async fn sweep_all(
     chain: &ChainClient,
     rpc: &JsonRpc,
     scenario: &Scenario,
-    wallets: Vec<(String, Keypair)>,
+    wallets: Vec<(String, SharedSigner)>,
     treasury: &Pubkey,
 ) -> Value {
     let results: Vec<(String, Result<Sweep>)> =
         futures::stream::iter(wallets.into_iter().map(|(label, wallet)| async move {
-            let result = sweep(chain, rpc, scenario, &wallet, treasury).await;
+            let result = sweep(chain, rpc, scenario, wallet.as_ref(), treasury).await;
             (label, result)
         }))
         .buffer_unordered(CONCURRENCY)
@@ -427,7 +411,7 @@ pub async fn teardown(
     rpc: &JsonRpc,
     scenario: &Scenario,
     faucet: &Pubkey,
-    operators: Vec<(String, Keypair)>,
+    operators: Vec<(String, SharedSigner)>,
 ) -> Result<Value> {
     let before = chain.rpc().get_balance(faucet).await?;
     let makers = unwind_makers(chain, rpc, scenario).await;

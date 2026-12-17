@@ -18,7 +18,7 @@ use manifest_sdk::instructions::{
 };
 use manifest_sdk::types::{CancelOrderParams, OrderType, PlaceOrderParams, SwapParams};
 use metrics::{counter, histogram};
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError};
+use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError, TxSigner};
 use mtm_dex_harness::spl;
 use rust_decimal::Decimal;
 use solana_account::Account;
@@ -328,7 +328,7 @@ impl MarketSnapshot {
 pub struct ManifestClient {
     chain: ChainClient,
     program_id: Pubkey,
-    payer: Arc<dyn Signer + Send + Sync>,
+    payer: Arc<dyn TxSigner>,
     slippage_bps: u16,
     submission: SubmissionConfig,
 }
@@ -338,7 +338,7 @@ impl ManifestClient {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        payer: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
         slippage_bps: u16,
         compute_unit_limit: u32,
         priority_fee_micro_lamports: u64,
@@ -433,8 +433,10 @@ impl ManifestClient {
                 }
             }
             let market = Keypair::new();
-            let base_vault = vault_address(self.program_id, market.pubkey(), params.base_mint);
-            let quote_vault = vault_address(self.program_id, market.pubkey(), params.quote_mint);
+            let base_vault =
+                vault_address(self.program_id, Signer::pubkey(&market), params.base_mint);
+            let quote_vault =
+                vault_address(self.program_id, Signer::pubkey(&market), params.quote_mint);
             let rent = self
                 .chain
                 .rpc()
@@ -443,14 +445,14 @@ impl ManifestClient {
                 .map_err(|error| ManifestError::Rpc(error.to_string()))?;
             let create_account = create_account_instruction(
                 self.payer(),
-                market.pubkey(),
+                Signer::pubkey(&market),
                 rent,
                 book::MARKET_FIXED_SIZE as u64,
                 self.program_id,
             );
             let create_market = CreateMarket {
                 payer: address(self.payer()),
-                market: address(market.pubkey()),
+                market: address(Signer::pubkey(&market)),
                 system_program: address(spl::SYSTEM_PROGRAM_ID),
                 base_mint: address(params.base_mint),
                 quote_mint: address(params.quote_mint),
@@ -468,7 +470,7 @@ impl ManifestClient {
                 .await?;
             Ok(CreateMarketOutcome {
                 transaction,
-                market: market.pubkey(),
+                market: Signer::pubkey(&market),
                 base_mint: params.base_mint,
                 quote_mint: params.quote_mint,
                 base_vault,
@@ -1015,7 +1017,7 @@ impl ManifestClient {
     async fn submit(
         &self,
         instructions: Vec<Instruction>,
-        additional_signers: &[&dyn Signer],
+        additional_signers: &[&dyn TxSigner],
     ) -> Result<TransactionOutcome> {
         match self
             .chain

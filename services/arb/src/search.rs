@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use futures::future::join_all;
 use metrics::counter;
 use mtm_chain::tag::TxTag;
-use mtm_chain::{ChainClient, SubmissionError, VersionedSendConfig};
+use mtm_chain::{ChainClient, Identity, SubmissionError, VersionedSendConfig};
 use mtm_scenario::funding::{WalletBalances, balances, wallet_balances};
 use mtm_scenario::pricing::PriceBook;
 use mtm_scenario::venue::{to_atoms, to_ui};
@@ -23,14 +23,12 @@ use oracle_client::OracleClient;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use solana_instruction::Instruction;
-use solana_keypair::Keypair;
 use solana_message::VersionedMessage;
 use solana_message::v1::{self, TransactionConfig};
 use solana_pubkey::Pubkey;
 use solana_rpc_client_api::client_error::{Error as ClientError, ErrorKind as ClientErrorKind};
 use solana_rpc_client_api::custom_error::JSON_RPC_SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED;
 use solana_rpc_client_api::request::RpcError;
-use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use tracing::{debug, info, warn};
 
@@ -48,7 +46,7 @@ pub type Snapshots = Arc<Vec<Option<Arc<PoolSnapshot>>>>;
 
 struct Bot {
     config: ArbBotConfig,
-    wallet: Keypair,
+    wallet: Identity,
     start_tokens: Vec<Token>,
 }
 
@@ -383,7 +381,13 @@ impl<'s> Searcher<'s> {
         let message =
             v1::Message::try_compile_with_config(&owner, &instructions, blockhash, config)
                 .context("compiling v1 message")?;
-        let tx = VersionedTransaction::try_new(VersionedMessage::V1(message), &[&bot.wallet])?;
+        let tx =
+            VersionedTransaction::try_new_typed(VersionedMessage::V2(message), &[&bot.wallet])?;
+        let bytes = mtm_chain::wire_size(&tx)?;
+        anyhow::ensure!(
+            bytes <= mtm_chain::MAX_TRANSACTION_BYTES,
+            "cycle transaction is {bytes} bytes"
+        );
         // At the search commitment, like the snapshots it was planned on.
         let simulation = self.reader.rpc().simulate_transaction(&tx).await?;
         if let Some(error) = simulation.value.err {

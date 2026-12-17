@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use mtm_chain::{ChainClient, SubmissionConfig};
+use mtm_chain::{ChainClient, SubmissionConfig, TxSigner};
 use mtm_dex_harness::funding::{FundingError, Grant, TestTokenFunder};
 use orca_whirlpool_client::{
     ClosePositionOutcome, CollectOutcome, CreatePoolOutcome, CreatePoolParams,
@@ -19,7 +19,6 @@ pub use orca_whirlpool_client::{
 use rust_decimal::Decimal;
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use thiserror::Error;
 use tracing::{Instrument, info, info_span};
 
@@ -54,7 +53,7 @@ impl OrcaWhirlpoolAdminOrchestrator {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        admin: Arc<dyn Signer + Send + Sync>,
+        admin: Arc<dyn TxSigner>,
         compute_unit_limit: u32,
         priority_fee_micro_lamports: u64,
         confirmation_commitment: CommitmentConfig,
@@ -85,7 +84,7 @@ impl OrcaWhirlpoolAdminOrchestrator {
 
     pub async fn ensure_config(
         &self,
-        config_signer: &dyn Signer,
+        config_signer: &dyn TxSigner,
         params: EnsureConfigParams,
     ) -> Result<EnsureConfigOutcome> {
         Ok(self.client.ensure_config(config_signer, params).await?)
@@ -194,8 +193,8 @@ impl OrcaWhirlpoolOrchestrator {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        payer: Arc<dyn Signer + Send + Sync>,
-        mint_authority: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
+        mint_authority: Arc<dyn TxSigner>,
         config: OrchestrationConfig,
     ) -> Result<Self> {
         let client = OrcaWhirlpoolClient::new(

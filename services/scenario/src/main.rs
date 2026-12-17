@@ -22,9 +22,12 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use futures::StreamExt;
-use mtm_chain::{ChainClient, ChainOptions};
+use mtm_chain::{ChainClient, ChainOptions, TxSigner};
 use mtm_common::config::RpcConfig;
-use mtm_dex_harness::cli::{keypair_from_environment, signer_from_environment};
+use mtm_dex_harness::cli::{
+    any_signer_from_environment, identity_from_environment, keypair_from_environment,
+    signer_from_environment,
+};
 use mtm_scenario::funding::{Funding, LAMPORTS_PER_SOL, balances, top_up};
 use mtm_scenario::pricing::PriceBook;
 use mtm_scenario::venue::to_ui;
@@ -35,7 +38,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -172,11 +174,21 @@ enum Command {
     /// spec; every preset when given neither. Offline (prices from Binance
     /// or SCALE_PRICES).
     Overlay(compose::OverlayArgs),
+    /// Generate an ML-DSA-44 identity (`ml-dsa-44:<hex seed>`) for a
+    /// `KEYPAIR_*` variable. Prints the address on stderr; the secret goes
+    /// to `--out` (created 0600, never overwritten) or, without it, stdout.
+    /// Offline.
+    Keygen {
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Estimate the load a preset, spec or overlay offers. Offline.
     Estimate(compose::EstimateArgs),
 }
 
-/// Operator keypairs the bootstrap funds (each is skipped when unset).
+/// Operator keys the bootstrap funds (each is skipped when unset). The
+/// program authority is Ed25519 (the Agave CLI deploys with it); the token
+/// authorities are ML-DSA-44 identities.
 const OPERATOR_ENVS: [&str; 4] = [
     "KEYPAIR_PROGRAM_AUTHORITY",
     "KEYPAIR_TOKEN_MINT_AUTHORITY",
@@ -184,10 +196,10 @@ const OPERATOR_ENVS: [&str; 4] = [
     "KEYPAIR_TOKEN_METADATA_AUTHORITY",
 ];
 
-/// The operator keypairs that are set, labelled by variable.
-fn operator_keys(envs: &[String]) -> Vec<(String, solana_keypair::Keypair)> {
+/// The operator keys that are set, labelled by variable.
+fn operator_keys(envs: &[String]) -> Vec<(String, Arc<dyn TxSigner>)> {
     envs.iter()
-        .filter_map(|env| Some((env.clone(), keypair_from_environment(env).ok()?)))
+        .filter_map(|env| Some((env.clone(), any_signer_from_environment(env).ok()?)))
         .collect()
 }
 
@@ -220,6 +232,7 @@ async fn main() -> Result<()> {
     let command = match cli.command {
         Command::Overlay(args) => return compose::overlay(args).await,
         Command::Estimate(args) => return compose::estimate_cmd(args),
+        Command::Keygen { out } => return keygen(out.as_deref()),
         command => command,
     };
     let cfg: AppConfig = mtm_common::config::load().map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -332,7 +345,7 @@ async fn main() -> Result<()> {
             operators,
             operator_envs,
         } => {
-            let faucet = keypair_from_environment(&faucet_keypair_env)?.pubkey();
+            let faucet = identity_from_environment(&faucet_keypair_env)?.pubkey();
             let operators = if operators {
                 operator_keys(&operator_envs)
                     .into_iter()
@@ -349,8 +362,9 @@ async fn main() -> Result<()> {
         } => {
             let elf = std::fs::read(&janitor_so)
                 .with_context(|| format!("reading {}", janitor_so.display()))?;
-            let authority = keypair_from_environment(&authority_keypair_env)?;
-            janitor::run(&chain, &rpc, &scenario, &authority, &elf).await?
+            // The faucet (ML-DSA-44) or the program authority (Ed25519).
+            let authority = any_signer_from_environment(&authority_keypair_env)?;
+            janitor::run(&chain, &rpc, &scenario, authority.as_ref(), &elf).await?
         }
         Command::JanitorPlan => janitor::plan(&rpc, &scenario).await?,
         Command::Leftovers {
@@ -359,7 +373,7 @@ async fn main() -> Result<()> {
         } => {
             let mut keys = vec![(
                 faucet_keypair_env.clone(),
-                keypair_from_environment(&faucet_keypair_env)?.pubkey(),
+                identity_from_environment(&faucet_keypair_env)?.pubkey(),
             )];
             keys.extend(
                 operator_keys(&operator_envs)
@@ -368,11 +382,24 @@ async fn main() -> Result<()> {
             );
             teardown::leftovers(&chain, &rpc, &scenario, &keys).await?
         }
-        Command::Overlay(_) | Command::Estimate(_) => {
+        Command::Overlay(_) | Command::Estimate(_) | Command::Keygen { .. } => {
             unreachable!("handled before the config loads")
         }
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn keygen(out: Option<&std::path::Path>) -> Result<()> {
+    let identity = match out {
+        Some(path) => mtm_chain::keys::generate(path)?,
+        None => {
+            let identity = mtm_chain::Identity::generate();
+            println!("{}", identity.encode());
+            identity
+        }
+    };
+    eprintln!("{}", identity.pubkey());
     Ok(())
 }
 
@@ -386,7 +413,8 @@ async fn bootstrap(
 ) -> Result<Value> {
     let faucet = signer_from_environment(faucet_env)?;
     let mint_authority = signer_from_environment(mint_authority_env)?;
-    let admin = signer_from_environment(admin_env)?;
+    // The program authority: Ed25519, like the deploys it signs.
+    let admin: Arc<dyn TxSigner> = Arc::new(keypair_from_environment(admin_env)?);
     // The admin (program authority) pays for the venue configs. Nothing
     // else funds it on a real cluster, and a teardown sweeps it on local:
     // top it up from the faucet first.

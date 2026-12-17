@@ -13,26 +13,35 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use base64::Engine;
 use solana_commitment_config::CommitmentConfig;
-use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_instruction::Instruction;
+use solana_message::VersionedMessage;
+use solana_message::v1::{self, TransactionConfig};
 use solana_rpc_client::nonblocking::rpc_client::RpcClient;
-use solana_rpc_client::rpc_client::{RpcClientConfig, SerializableTransaction};
+use solana_rpc_client::rpc_client::RpcClientConfig;
 #[cfg(any(test, feature = "test-util"))]
 use solana_rpc_client::rpc_sender::RpcSender;
 use solana_rpc_client_api::client_error::{Error as ClientError, ErrorKind as RpcErrorKind};
 use solana_rpc_client_api::config::{RpcSendTransactionConfig, RpcSimulateTransactionConfig};
-use solana_rpc_client_api::request::{RpcError, RpcResponseErrorData};
+use solana_rpc_client_api::request::{RpcError, RpcRequest, RpcResponseErrorData};
 use solana_signature::Signature;
-use solana_signer::Signer;
-use solana_transaction::Transaction;
 use solana_transaction::versioned::VersionedTransaction;
+use solana_typed_signature::TypedSigner;
 use thiserror::Error;
 use tokio::time::{Instant, sleep, sleep_until};
 use tracing::{debug, warn};
 
 use crate::confirm::{Confirmer, Verdict, Watch};
+pub use crate::keys::{Identity, TxSigner};
 use crate::transport::Transport;
+
+/// Largest v2 transaction on the wire (SIMD-0759).
+pub const MAX_TRANSACTION_BYTES: usize = solana_message::v2::MAX_TRANSACTION_SIZE;
+
+/// Loaded-accounts data limit every transaction requests (the runtime
+/// maximum): a v1 message that leaves it unset gets 0.
+pub const LOADED_ACCOUNTS_DATA_SIZE_LIMIT: u32 = 64 * 1024 * 1024;
 
 /// Controls transaction construction, submission retries, and confirmation.
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +53,8 @@ pub struct SubmissionConfig {
     /// leaders pack blocks by requested CU, and the priority fee is paid
     /// per requested unit.
     pub size_compute_units: bool,
+    /// Priority fee per requested CU; a v1/v2 message carries the total
+    /// ([`priority_fee_lamports`]).
     pub compute_unit_price_micro_lamports: u64,
     /// Blockhash, simulation, preflight and confirmation commitment.
     pub commitment: CommitmentConfig,
@@ -60,6 +71,20 @@ pub struct SubmissionConfig {
     /// How long status reads must keep failing before giving up as
     /// ambiguous: an RPC restart or a load-balancer blip is not final.
     pub status_error_window: Duration,
+}
+
+impl SubmissionConfig {
+    /// The v1/v2 message config [`ChainClient::submit`] sends with
+    /// `compute_unit_limit`.
+    pub fn transaction_config(&self, compute_unit_limit: u32) -> TransactionConfig {
+        TransactionConfig::empty()
+            .with_compute_unit_limit(compute_unit_limit)
+            .with_priority_fee(priority_fee_lamports(
+                compute_unit_limit,
+                self.compute_unit_price_micro_lamports,
+            ))
+            .with_loaded_accounts_data_size_limit(LOADED_ACCOUNTS_DATA_SIZE_LIMIT)
+    }
 }
 
 /// Default for `status_error_window`.
@@ -94,6 +119,10 @@ pub enum SubmissionError {
     Blockhash(String),
     #[error("failed to sign transaction: {0}")]
     Signing(String),
+    /// Over [`MAX_TRANSACTION_BYTES`] once signed: each ML-DSA-44 signer
+    /// costs 3734 bytes, so at most two fit beside a small message.
+    #[error("transaction is {bytes} bytes, over the {MAX_TRANSACTION_BYTES}-byte limit")]
+    TooLarge { bytes: usize },
     #[error("transaction simulation RPC failed: {0}")]
     SimulationRpc(String),
     #[error("transaction simulation failed: {error}")]
@@ -299,6 +328,35 @@ impl ChainClient {
         self.rpc.get_slot().await.context("get_slot failed")
     }
 
+    /// What the cluster charges for `instructions` sent by [`Self::submit`]
+    /// at `config.compute_unit_limit` (`getFeeForMessage` on the same v2
+    /// message): signature fees by scheme and the priority fee included.
+    /// Sweeps that must leave exactly zero use it.
+    pub async fn fee_for(
+        &self,
+        payer: &solana_pubkey::Pubkey,
+        instructions: &[Instruction],
+        config: SubmissionConfig,
+    ) -> anyhow::Result<u64> {
+        let blockhash = self
+            .rpc
+            .get_latest_blockhash_with_commitment(config.commitment)
+            .await
+            .context("getLatestBlockhash")?
+            .0;
+        let message = v1::Message::try_compile_with_config(
+            payer,
+            instructions,
+            blockhash,
+            config.transaction_config(config.compute_unit_limit),
+        )
+        .context("compiling the message")?;
+        self.rpc
+            .get_fee_for_versioned_message(&VersionedMessage::V2(message))
+            .await
+            .context("getFeeForMessage")
+    }
+
     /// Build once, simulate, submit, and confirm a transaction at
     /// `config.commitment`.
     ///
@@ -310,8 +368,8 @@ impl ChainClient {
     pub async fn submit(
         &self,
         instructions: Vec<Instruction>,
-        payer: &dyn Signer,
-        additional_signers: &[&dyn Signer],
+        payer: &dyn TxSigner,
+        additional_signers: &[&dyn TxSigner],
         config: SubmissionConfig,
     ) -> Result<SubmissionOutcome, SubmissionError> {
         let started = Instant::now();
@@ -326,8 +384,8 @@ impl ChainClient {
     async fn submit_inner(
         &self,
         instructions: Vec<Instruction>,
-        payer: &dyn Signer,
-        additional_signers: &[&dyn Signer],
+        payer: &dyn TxSigner,
+        additional_signers: &[&dyn TxSigner],
         config: SubmissionConfig,
     ) -> Result<SubmissionOutcome, SubmissionError> {
         let (blockhash, last_valid_block_height) = self
@@ -336,30 +394,25 @@ impl ChainClient {
             .await
             .map_err(|error| SubmissionError::Blockhash(error.to_string()))?;
 
-        let mut signers = Vec::with_capacity(additional_signers.len() + 1);
+        let mut signers: Vec<&dyn TxSigner> = Vec::with_capacity(additional_signers.len() + 1);
         signers.push(payer);
         for signer in additional_signers {
-            if signer.pubkey() != payer.pubkey()
-                && !signers
-                    .iter()
-                    .any(|known| known.pubkey() == signer.pubkey())
+            if !signers
+                .iter()
+                .any(|known| known.pubkey() == signer.pubkey())
             {
                 signers.push(*signer);
             }
         }
+        let payer_address = payer.pubkey();
         let build = |compute_unit_limit: u32| {
-            let mut budget = vec![
-                ComputeBudgetInstruction::set_compute_unit_limit(compute_unit_limit),
-                ComputeBudgetInstruction::set_compute_unit_price(
-                    config.compute_unit_price_micro_lamports,
-                ),
-            ];
-            budget.extend(instructions.iter().cloned());
-            let mut transaction = Transaction::new_with_payer(&budget, Some(&payer.pubkey()));
-            transaction
-                .try_sign(&signers, blockhash)
-                .map_err(|error| SubmissionError::Signing(error.to_string()))?;
-            Ok::<_, SubmissionError>(transaction)
+            sign_v2(
+                &payer_address,
+                &instructions,
+                blockhash,
+                config.transaction_config(compute_unit_limit),
+                &signers,
+            )
         };
         // Simulated at the ceiling, then (by default) sent with a limit
         // sized to what the simulation used.
@@ -391,7 +444,7 @@ impl ChainClient {
                 transaction = build(limit)?;
             }
         }
-        let signature = transaction.signatures[0];
+        let signature = status_key(&transaction)?;
 
         let send = RpcSendTransactionConfig {
             skip_preflight: true,
@@ -457,10 +510,11 @@ impl ChainClient {
         config: VersionedSendConfig,
     ) -> Result<SubmissionOutcome, SubmissionError> {
         let commitment = self.rpc.commitment();
-        let signature = *transaction
-            .signatures
-            .first()
-            .ok_or_else(|| SubmissionError::Signing("transaction has no signatures".to_owned()))?;
+        let signature = status_key(transaction)?;
+        let bytes = wire_size(transaction)?;
+        if bytes > MAX_TRANSACTION_BYTES {
+            return Err(SubmissionError::TooLarge { bytes });
+        }
         let send = RpcSendTransactionConfig {
             skip_preflight: config.skip_preflight,
             preflight_commitment: Some(commitment.commitment),
@@ -496,21 +550,22 @@ impl ChainClient {
     /// same bytes meanwhile, when asked). Returns the landing slot.
     async fn deliver(
         &self,
-        transaction: &(impl SerializableTransaction + Sync),
+        transaction: &VersionedTransaction,
         signature: Signature,
         delivery: Delivery,
     ) -> Result<u64, SubmissionError> {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(
+            wincode::serialize(transaction)
+                .map_err(|error| SubmissionError::Signing(error.to_string()))?,
+        );
+        let encoded = encoded.as_str();
         let attempts = delivery.max_send_attempts.max(1);
         // Once any attempt may have reached the node, a later error does not
         // mean "not sent": the first copy can still land.
         let mut maybe_delivered = false;
         for attempt in 1..=attempts {
-            let error = match self
-                .rpc
-                .send_transaction_with_config(transaction, delivery.send)
-                .await
-            {
-                Ok(_) => break,
+            let error = match self.send_raw(encoded, delivery.send, signature).await {
+                Ok(()) => break,
                 Err(error) => error,
             };
             match classify_send_error(&error) {
@@ -562,11 +617,7 @@ impl ChainClient {
                     return std::future::pending().await;
                 };
                 sleep(wait).await;
-                if let Err(error) = self
-                    .rpc
-                    .send_transaction_with_config(transaction, resend)
-                    .await
-                {
+                if let Err(error) = self.send_raw(encoded, resend, signature).await {
                     debug!(%signature, %error, "rebroadcast failed");
                 }
             };
@@ -601,7 +652,139 @@ impl ChainClient {
         }
     }
 
+    /// `sendTransaction` with already encoded bytes. The answer is not
+    /// checked against `signature`: for a v2 transaction a node may echo
+    /// the index key or the hex transaction ID, and the status poll is what
+    /// decides either way.
+    async fn send_raw(
+        &self,
+        encoded: &str,
+        config: RpcSendTransactionConfig,
+        signature: Signature,
+    ) -> Result<(), ClientError> {
+        let mut config = serde_json::to_value(config).map_err(ClientError::from)?;
+        config["encoding"] = serde_json::Value::from("base64");
+        let answer: serde_json::Value = self
+            .rpc
+            .send(
+                RpcRequest::SendTransaction,
+                serde_json::json!([encoded, config]),
+            )
+            .await?;
+        if answer.as_str() != Some(signature.to_string().as_str()) {
+            debug!(%signature, %answer, "sendTransaction echoed another identifier");
+        }
+        Ok(())
+    }
+
     // TODO: account subscription trait with pubsub-ws and yellowstone-geyser backends.
+}
+
+/// Compile `instructions` into a v2 message (a v1 message carrying typed
+/// signatures) and sign it. Fails with [`SubmissionError::TooLarge`] past
+/// [`MAX_TRANSACTION_BYTES`].
+pub fn sign_v2(
+    payer: &solana_pubkey::Pubkey,
+    instructions: &[Instruction],
+    blockhash: solana_hash::Hash,
+    config: TransactionConfig,
+    signers: &[&dyn TxSigner],
+) -> Result<VersionedTransaction, SubmissionError> {
+    let message = v1::Message::try_compile_with_config(payer, instructions, blockhash, config)
+        .map_err(|error| SubmissionError::Signing(format!("compiling the message: {error}")))?;
+    let signers: Vec<&dyn TypedSigner> = signers.iter().map(|signer| *signer as _).collect();
+    let transaction = VersionedTransaction::try_new_typed(VersionedMessage::V2(message), &signers)
+        .map_err(|error| SubmissionError::Signing(error.to_string()))?;
+    let bytes = wire_size(&transaction)?;
+    if bytes > MAX_TRANSACTION_BYTES {
+        return Err(SubmissionError::TooLarge { bytes });
+    }
+    Ok(transaction)
+}
+
+/// The wire size `instructions` would have as a signed v2 transaction paid
+/// by `payer`, without signing: the compiled message plus, for each required
+/// signer, its scheme's prefixed signature (Ed25519 for on-curve addresses,
+/// ML-DSA-44 otherwise). Callers batch with it to stay under
+/// [`MAX_TRANSACTION_BYTES`].
+pub fn estimate_v2_size(
+    payer: &solana_pubkey::Pubkey,
+    instructions: &[Instruction],
+) -> anyhow::Result<usize> {
+    let config = TransactionConfig::empty()
+        .with_compute_unit_limit(1)
+        .with_priority_fee(1)
+        .with_loaded_accounts_data_size_limit(LOADED_ACCOUNTS_DATA_SIZE_LIMIT);
+    let message = v1::Message::try_compile_with_config(
+        payer,
+        instructions,
+        solana_hash::Hash::default(),
+        config,
+    )
+    .context("compiling the message")?;
+    let signers = usize::from(message.header.num_required_signatures);
+    let signatures: usize = message
+        .account_keys
+        .iter()
+        .take(signers)
+        .map(keys::signature_wire_bytes)
+        .sum();
+    // A v2 transaction is the message, then the scheme-prefixed signatures
+    // (no count: the header has it).
+    Ok(solana_message::v2::serialize(&message).len() + signatures)
+}
+
+/// Splits `items` into consecutive batches whose transactions (built by
+/// `instructions` from a batch) fit [`MAX_TRANSACTION_BYTES`]. Fails when a
+/// single item does not fit on its own.
+pub fn batch_to_fit<T: Clone>(
+    payer: &solana_pubkey::Pubkey,
+    items: &[T],
+    instructions: impl Fn(&[T]) -> Vec<Instruction>,
+) -> anyhow::Result<Vec<Vec<T>>> {
+    let mut batches: Vec<Vec<T>> = Vec::new();
+    let mut current: Vec<T> = Vec::new();
+    for item in items {
+        current.push(item.clone());
+        if estimate_v2_size(payer, &instructions(&current))? <= MAX_TRANSACTION_BYTES {
+            continue;
+        }
+        let item = current.pop().expect("just pushed");
+        anyhow::ensure!(
+            !current.is_empty(),
+            "one item alone does not fit a {MAX_TRANSACTION_BYTES}-byte transaction"
+        );
+        batches.push(std::mem::take(&mut current));
+        current.push(item);
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    Ok(batches)
+}
+
+/// Serialized size of a signed transaction.
+pub fn wire_size(transaction: &VersionedTransaction) -> Result<usize, SubmissionError> {
+    wincode::serialized_size(transaction)
+        .map(|bytes| bytes as usize)
+        .map_err(|error| SubmissionError::Signing(error.to_string()))
+}
+
+/// The key a transaction's status is looked up by: the index key of its
+/// transaction ID for v2, its first signature otherwise.
+pub fn status_key(transaction: &VersionedTransaction) -> Result<Signature, SubmissionError> {
+    transaction.index_key().ok_or_else(|| {
+        SubmissionError::Signing("transaction has no Ed25519 first signature".to_owned())
+    })
+}
+
+/// `cu_limit × micro-lamports per CU`, rounded up to whole lamports: the
+/// priority fee a v1/v2 message states as a total.
+pub fn priority_fee_lamports(compute_unit_limit: u32, micro_lamports_per_cu: u64) -> u64 {
+    (u128::from(compute_unit_limit) * u128::from(micro_lamports_per_cu))
+        .div_ceil(1_000_000)
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 /// How long past the hard cap a caller still waits for the confirmer's

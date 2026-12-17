@@ -3,10 +3,9 @@
 
 use std::sync::Arc;
 
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError, SubmissionOutcome};
+use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError, SubmissionOutcome, TxSigner};
 use rust_decimal::Decimal;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use thiserror::Error;
 
 use crate::spl;
@@ -43,7 +42,12 @@ pub struct GrantOutcome {
 
 #[derive(Clone, Debug)]
 pub struct FundingOutcome {
+    /// The last transaction (the only one for a few grants).
     pub transaction: SubmissionOutcome,
+    /// Every transaction, in order: grants are split so each, signed by the
+    /// payer and the mint authority (two ML-DSA-44 signatures), fits 8192
+    /// bytes.
+    pub transactions: Vec<SubmissionOutcome>,
     pub grants: Vec<GrantOutcome>,
 }
 
@@ -51,16 +55,16 @@ pub struct FundingOutcome {
 #[derive(Clone)]
 pub struct TestTokenFunder {
     chain: ChainClient,
-    payer: Arc<dyn Signer + Send + Sync>,
-    mint_authority: Arc<dyn Signer + Send + Sync>,
+    payer: Arc<dyn TxSigner>,
+    mint_authority: Arc<dyn TxSigner>,
     submission: SubmissionConfig,
 }
 
 impl TestTokenFunder {
     pub fn new(
         chain: ChainClient,
-        payer: Arc<dyn Signer + Send + Sync>,
-        mint_authority: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
+        mint_authority: Arc<dyn TxSigner>,
         submission: SubmissionConfig,
     ) -> Self {
         Self {
@@ -95,7 +99,8 @@ impl TestTokenFunder {
             .map_err(|error| FundingError::Rpc(error.to_string()))?;
         let payer = self.payer.pubkey();
         let authority = self.mint_authority.pubkey();
-        let mut instructions = Vec::with_capacity(grants.len() * 2);
+        let mut planned: Vec<[solana_instruction::Instruction; 2]> =
+            Vec::with_capacity(grants.len());
         let mut outcomes = Vec::with_capacity(grants.len());
         for (grant, account) in grants.iter().zip(accounts) {
             let account = account.ok_or(FundingError::MissingMint(grant.mint))?;
@@ -126,20 +131,22 @@ impl TestTokenFunder {
                 spl::ui_to_raw(grant.amount, mint.decimals).map_err(FundingError::InvalidInput)?;
             let token_account =
                 spl::associated_token_address(&payer, &grant.mint, &mint.token_program);
-            instructions.push(spl::create_associated_token_account_idempotent(
-                &payer,
-                &payer,
-                &grant.mint,
-                &mint.token_program,
-            ));
-            instructions.push(spl::mint_to_checked(
-                &mint.token_program,
-                &grant.mint,
-                &token_account,
-                &authority,
-                amount_raw,
-                mint.decimals,
-            ));
+            planned.push([
+                spl::create_associated_token_account_idempotent(
+                    &payer,
+                    &payer,
+                    &grant.mint,
+                    &mint.token_program,
+                ),
+                spl::mint_to_checked(
+                    &mint.token_program,
+                    &grant.mint,
+                    &token_account,
+                    &authority,
+                    amount_raw,
+                    mint.decimals,
+                ),
+            ]);
             outcomes.push(GrantOutcome {
                 mint: grant.mint,
                 token_account,
@@ -148,17 +155,27 @@ impl TestTokenFunder {
                 decimals: mint.decimals,
             });
         }
-        let transaction = self
-            .chain
-            .submit(
-                instructions,
-                self.payer.as_ref(),
-                &[self.mint_authority.as_ref()],
-                self.submission,
-            )
-            .await?;
+        let flatten = |batch: &[[solana_instruction::Instruction; 2]]| {
+            batch.iter().flat_map(|pair| pair.iter().cloned()).collect()
+        };
+        let batches = mtm_chain::batch_to_fit(&payer, &planned, flatten)
+            .map_err(|error| FundingError::InvalidInput(format!("{error:#}")))?;
+        let mut transactions = Vec::with_capacity(batches.len());
+        for batch in batches {
+            transactions.push(
+                self.chain
+                    .submit(
+                        flatten(&batch),
+                        self.payer.as_ref(),
+                        &[self.mint_authority.as_ref()],
+                        self.submission,
+                    )
+                    .await?,
+            );
+        }
         Ok(FundingOutcome {
-            transaction,
+            transaction: transactions.last().cloned().expect("at least one grant"),
+            transactions,
             grants: outcomes,
         })
     }

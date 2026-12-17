@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use adapter::{current_pubkey, instruction, legacy_meta, legacy_pubkey};
 use metrics::{counter, histogram};
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError};
+use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError, TxSigner};
 use mtm_dex_harness::spl;
 use orca_whirlpools_client as orca;
 use orca_whirlpools_core::{
@@ -74,7 +74,7 @@ pub fn derive_pool_address(
 pub struct OrcaWhirlpoolClient {
     chain: ChainClient,
     program_id: Pubkey,
-    payer: Arc<dyn Signer + Send + Sync>,
+    payer: Arc<dyn TxSigner>,
     slippage_bps: u16,
     submission: SubmissionConfig,
 }
@@ -84,7 +84,7 @@ impl OrcaWhirlpoolClient {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        payer: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
         slippage_bps: u16,
         compute_unit_limit: u32,
         priority_fee_micro_lamports: u64,
@@ -127,7 +127,7 @@ impl OrcaWhirlpoolClient {
     /// protocol-fee-collection, and reward-emissions authority.
     pub async fn ensure_config(
         &self,
-        config_signer: &dyn Signer,
+        config_signer: &dyn TxSigner,
         params: EnsureConfigParams,
     ) -> Result<EnsureConfigOutcome> {
         let config = config_signer.pubkey();
@@ -288,8 +288,8 @@ impl OrcaWhirlpoolClient {
                 token_badge_b: legacy_pubkey(badge_b),
                 funder: legacy_pubkey(self.payer()),
                 whirlpool: legacy_pubkey(pool),
-                token_vault_a: legacy_pubkey(vault_a.pubkey()),
-                token_vault_b: legacy_pubkey(vault_b.pubkey()),
+                token_vault_a: legacy_pubkey(Signer::pubkey(&vault_a)),
+                token_vault_b: legacy_pubkey(Signer::pubkey(&vault_b)),
                 fee_tier: legacy_pubkey(fee_tier),
                 token_program_a: legacy_pubkey(mint_info_a.token_program),
                 token_program_b: legacy_pubkey(mint_info_b.token_program),
@@ -317,8 +317,8 @@ impl OrcaWhirlpoolClient {
                 },
                 accounts: PoolAccounts {
                     pool,
-                    token_vault_a: vault_a.pubkey(),
-                    token_vault_b: vault_b.pubkey(),
+                    token_vault_a: Signer::pubkey(&vault_a),
+                    token_vault_b: Signer::pubkey(&vault_b),
                     fee_tier,
                     oracle: self.oracle_address(pool),
                 },
@@ -400,7 +400,7 @@ impl OrcaWhirlpoolClient {
             let position_mint = Keypair::new();
             let accounts = self.position_addresses(
                 params.pool,
-                position_mint.pubkey(),
+                Signer::pubkey(&position_mint),
                 tick_lower,
                 tick_upper,
                 bundle.whirlpool.tick_spacing,
@@ -896,7 +896,7 @@ impl OrcaWhirlpoolClient {
     async fn submit(
         &self,
         instructions: Vec<Instruction>,
-        additional_signers: &[&dyn Signer],
+        additional_signers: &[&dyn TxSigner],
     ) -> Result<TransactionOutcome> {
         match self
             .chain

@@ -6,7 +6,7 @@
 use std::str::FromStr;
 use std::sync::Arc;
 
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError};
+use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError, TxSigner};
 use raydium_clmm_client::{
     ClosePositionOutcome, CollectOutcome, CreatePoolOutcome, CreatePoolParams,
     DecreaseLiquidityParams, IncreaseLiquidityParams, OpenPositionParams, PositionOutcome,
@@ -20,7 +20,6 @@ use solana_account::Account;
 use solana_commitment_config::CommitmentConfig;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use thiserror::Error;
 use tracing::{Instrument, info, info_span};
 
@@ -56,7 +55,7 @@ impl RaydiumClmmAdminOrchestrator {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        admin: Arc<dyn Signer + Send + Sync>,
+        admin: Arc<dyn TxSigner>,
         compute_unit_limit: u32,
         priority_fee_micro_lamports: u64,
         confirmation_commitment: CommitmentConfig,
@@ -182,8 +181,8 @@ pub struct RaydiumClmmOrchestrator {
     chain: ChainClient,
     client: RaydiumClmmClient,
     program_id: Pubkey,
-    payer: Arc<dyn Signer + Send + Sync>,
-    mint_authority: Arc<dyn Signer + Send + Sync>,
+    payer: Arc<dyn TxSigner>,
+    mint_authority: Arc<dyn TxSigner>,
     funding_submission: SubmissionConfig,
 }
 
@@ -191,8 +190,8 @@ impl RaydiumClmmOrchestrator {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        payer: Arc<dyn Signer + Send + Sync>,
-        mint_authority: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
+        mint_authority: Arc<dyn TxSigner>,
         config: OrchestrationConfig,
     ) -> Result<Self> {
         let client = RaydiumClmmClient::new(

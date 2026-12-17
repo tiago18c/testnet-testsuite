@@ -8,15 +8,16 @@ use futures::future::join_all;
 use serde_json::{Value, json};
 use solana_commitment_config::CommitmentConfig;
 use solana_instruction::Instruction;
-use solana_keypair::Keypair;
+use solana_message::v1::TransactionConfig;
 use solana_rpc_client_api::client_error::Result as ClientResult;
 use solana_rpc_client_api::request::{RpcError, RpcResponseErrorData};
-use solana_signer::Signer;
-use solana_transaction::Transaction;
 use solana_transaction::versioned::VersionedTransaction;
 
 use crate::mock::{self, MockRpc};
-use crate::{ChainClient, ChainOptions, SubmissionConfig, SubmissionError, VersionedSendConfig};
+use crate::{
+    ChainClient, ChainOptions, Identity, SubmissionConfig, SubmissionError, VersionedSendConfig,
+    sign_v2, status_key,
+};
 
 const CUSTOM_ERROR: &str = r#"{"InstructionError":[0,{"Custom":1}]}"#;
 
@@ -32,19 +33,25 @@ fn client(mock: &MockRpc) -> ChainClient {
     )
 }
 
-fn noop(payer: &Keypair) -> Instruction {
+/// A v1 message rejects the fee payer as a program, so the no-op calls a
+/// fixed address.
+fn noop(_payer: &Identity) -> Instruction {
     Instruction {
-        program_id: payer.pubkey(),
+        program_id: solana_pubkey::Pubkey::new_from_array([3; 32]),
         accounts: vec![],
         data: vec![],
     }
 }
 
-fn signed(payer: &Keypair) -> VersionedTransaction {
-    let mut transaction = Transaction::new_with_payer(&[noop(payer)], Some(&payer.pubkey()));
-    let blockhash = transaction.message.recent_blockhash;
-    transaction.sign(&[payer], blockhash);
-    VersionedTransaction::from(transaction)
+fn signed(payer: &Identity) -> VersionedTransaction {
+    sign_v2(
+        &payer.pubkey(),
+        &[noop(payer)],
+        solana_hash::Hash::new_unique(),
+        TransactionConfig::empty().with_compute_unit_limit(200_000),
+        &[payer],
+    )
+    .expect("signs")
 }
 
 /// A healthy node: blockhash valid until height 1000, height 10, the
@@ -63,7 +70,7 @@ fn node(status: Value) -> impl Fn(&str, &Value) -> ClientResult<Value> + Send + 
 #[tokio::test(start_paused = true)]
 async fn submit_confirms() {
     let mock = MockRpc::new(node(mock::status(7, "confirmed", None)));
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let outcome = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -76,7 +83,7 @@ async fn submit_confirms() {
 #[tokio::test(start_paused = true)]
 async fn submit_reports_an_on_chain_failure() {
     let mock = MockRpc::new(node(mock::status(7, "confirmed", Some(custom_error()))));
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let error = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -90,12 +97,12 @@ async fn submit_reports_an_on_chain_failure() {
 #[tokio::test(start_paused = true)]
 async fn send_versioned_confirms() {
     let mock = MockRpc::new(node(mock::status(9, "confirmed", None)));
-    let tx = signed(&Keypair::new());
+    let tx = signed(&Identity::generate());
     let outcome = client(&mock)
         .send_versioned(&tx, VersionedSendConfig::default())
         .await
         .expect("confirmed");
-    assert_eq!(outcome.signature, tx.signatures[0]);
+    assert_eq!(outcome.signature, status_key(&tx).expect("status key"));
     assert_eq!(outcome.confirmation_slot, 9);
 }
 
@@ -119,7 +126,10 @@ async fn send_versioned_preflight_failure_is_a_simulation_error() {
         other => panic!("unexpected {other}"),
     });
     let error = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect_err("preflight failure");
     let SubmissionError::Simulation { logs, .. } = error else {
@@ -135,7 +145,10 @@ async fn send_versioned_rpc_rejection_is_not_polled() {
         other => panic!("unexpected {other}"),
     });
     let error = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect_err("rejected");
     assert!(matches!(error, SubmissionError::Submission(_)), "{error:?}");
@@ -151,7 +164,10 @@ async fn send_versioned_lost_response_lets_the_status_decide() {
         _ => healthy(method, params),
     });
     let outcome = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("landed although the response was lost");
     assert_eq!(outcome.confirmation_slot, 9);
@@ -202,7 +218,7 @@ async fn concurrent_sends_share_batched_polls() {
         }
     }));
     let chain = client(&mock);
-    let transactions: Vec<_> = (0..500).map(|_| signed(&Keypair::new())).collect();
+    let transactions: Vec<_> = (0..500).map(|_| signed(&Identity::generate())).collect();
     let results = join_all(
         transactions
             .iter()
@@ -256,7 +272,7 @@ async fn submit_rebroadcasts_the_same_bytes_until_it_lands() {
             _ => inner(method, params),
         }
     });
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let outcome = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -271,7 +287,7 @@ async fn submit_rebroadcasts_the_same_bytes_until_it_lands() {
 async fn submit_expires_when_the_blockhash_does() {
     // Valid until height 20: four seconds of 400 ms blocks from 10.
     let mock = MockRpc::new(scripted(20, |_| Value::Null));
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let started = tokio::time::Instant::now();
     let error = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
@@ -300,7 +316,7 @@ async fn a_landing_seen_in_the_expiry_tick_is_not_expired() {
     }));
     let outcome = client(&mock)
         .send_versioned(
-            &signed(&Keypair::new()),
+            &signed(&Identity::generate()),
             VersionedSendConfig {
                 last_valid_block_height: Some(20),
                 ..VersionedSendConfig::default()
@@ -319,7 +335,7 @@ async fn submit_tolerates_failed_status_reads() {
         "getSignatureStatuses" if reads.fetch_add(1, Ordering::SeqCst) < 2 => Err(mock::io_error()),
         _ => healthy(method, params),
     });
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let outcome = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -336,7 +352,10 @@ async fn persistent_status_failures_are_ambiguous() {
     });
     let started = tokio::time::Instant::now();
     let error = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect_err("ambiguous");
     assert!(
@@ -362,7 +381,10 @@ async fn a_short_status_outage_is_tolerated() {
         _ => healthy(method, params),
     });
     let outcome = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("landed after the outage");
     assert_eq!(outcome.confirmation_slot, 7);
@@ -383,7 +405,7 @@ async fn a_rejection_after_a_lost_response_still_waits_for_the_status() {
         },
         _ => healthy(method, params),
     });
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let outcome = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -397,7 +419,10 @@ async fn unknown_validity_is_not_expired_early() {
     // still pending after several polls lands at the seventh.
     let mock = MockRpc::new(scripted(1000, after(6, mock::status(9, "confirmed", None))));
     let outcome = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("landed");
     assert_eq!(outcome.confirmation_slot, 9);
@@ -408,7 +433,10 @@ async fn unknown_validity_is_not_expired_early() {
 async fn unknown_validity_still_expires() {
     let mock = MockRpc::new(scripted(1000, |_| Value::Null));
     let error = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect_err("never lands");
     assert!(
@@ -430,7 +458,10 @@ async fn a_failure_below_the_commitment_is_not_final() {
         }
     }));
     let outcome = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("the confirmed status decides");
     assert_eq!(outcome.confirmation_slot, 6);
@@ -448,7 +479,10 @@ async fn execution_errors_wait_for_the_commitment() {
         }
     }));
     let error = client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect_err("failed");
     assert!(
@@ -461,7 +495,7 @@ async fn execution_errors_wait_for_the_commitment() {
 #[tokio::test(start_paused = true)]
 async fn submit_uses_its_commitment_throughout() {
     let mock = MockRpc::new(node(mock::status(7, "finalized", None)));
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let config = SubmissionConfig {
         commitment: CommitmentConfig::finalized(),
         ..SubmissionConfig::default()
@@ -497,7 +531,7 @@ async fn the_hard_cap_ends_the_wait() {
     let mock = MockRpc::new(scripted(1000, |_| mock::status(5, "processed", None)));
     let error = client(&mock)
         .send_versioned(
-            &signed(&Keypair::new()),
+            &signed(&Identity::generate()),
             VersionedSendConfig {
                 confirmation_timeout: Duration::from_secs(5),
                 ..VersionedSendConfig::default()
@@ -520,7 +554,10 @@ async fn send_versioned_resends_after_a_lost_response() {
         _ => healthy(method, params),
     });
     client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("landed");
     let sent = mock.calls("sendTransaction");
@@ -611,7 +648,10 @@ async fn http_endpoint(
 async fn send_over_http(url: &str) -> SubmissionError {
     ChainClient::new(url, "confirmed")
         .expect("client")
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect_err("not taken")
 }
@@ -645,7 +685,7 @@ async fn http_5xx_on_send_is_unavailable_and_not_polled() {
 #[tokio::test]
 async fn a_gateway_timeout_on_send_is_resent_and_polled() {
     // The proxy gave up on a node that may have taken it: the status decides.
-    let tx = signed(&Keypair::new());
+    let tx = signed(&Identity::generate());
     let (url, methods) = http_endpoint(|method| match method {
         "sendTransaction" => ("504 Gateway Timeout", "", String::new()),
         "getBlockHeight" => http_ok(json!(10)),
@@ -689,7 +729,10 @@ async fn a_rate_limited_request_does_not_hold_its_permit() {
     let sender = chain.clone();
     let send = tokio::spawn(async move {
         sender
-            .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+            .send_versioned(
+                &signed(&Identity::generate()),
+                VersionedSendConfig::default(),
+            )
             .await
     });
     while !methods
@@ -725,7 +768,7 @@ async fn read_over_http(url: &str) -> anyhow::Error {
     ChainClient::new(url, "confirmed")
         .expect("client")
         .rpc()
-        .get_balance(&Keypair::new().pubkey())
+        .get_balance(&Identity::generate().pubkey())
         .await
         .context("reading wallet balances")
         .expect_err("not served")
@@ -753,22 +796,21 @@ async fn reads_the_rpc_refused_are_told_apart() {
     assert!(!crate::refused_by_rpc(&anyhow::anyhow!("other")));
 }
 
-/// Whether a base64 wire transaction (first param) carries
-/// `SetComputeUnitLimit(limit)`: data length 5, tag 2, the limit LE.
+/// Whether a base64 wire transaction (first param) is a v2 transaction
+/// whose message config requests `limit` compute units.
 fn has_compute_unit_limit(params: &Value, limit: u32) -> bool {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(params[0].as_str().expect("encoded transaction"))
-        .expect("base64");
-    let mut data = vec![5, 2];
-    data.extend_from_slice(&limit.to_le_bytes());
-    bytes.windows(data.len()).any(|window| window == data)
+    match mock::sent_transaction(params).message {
+        solana_message::VersionedMessage::V2(message) => {
+            message.config.compute_unit_limit == Some(limit)
+        }
+        other => panic!("not a v2 message: {other:?}"),
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn submit_sizes_the_compute_unit_limit_from_the_simulation() {
     let mock = MockRpc::new(node(mock::status(7, "confirmed", None)));
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let outcome = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -831,7 +873,10 @@ async fn status_polls_do_not_queue_behind_callers() {
     });
     let started = tokio::time::Instant::now();
     let outcome = chain
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("confirmed");
     assert_eq!(outcome.confirmation_slot, 9);
@@ -848,7 +893,7 @@ async fn a_stuck_status_read_still_ends_at_the_cap() {
     let started = tokio::time::Instant::now();
     let error = client(&mock)
         .send_versioned(
-            &signed(&Keypair::new()),
+            &signed(&Identity::generate()),
             VersionedSendConfig {
                 confirmation_timeout: Duration::from_secs(5),
                 ..VersionedSendConfig::default()
@@ -873,7 +918,7 @@ async fn a_hanging_rebroadcast_does_not_delay_the_verdict() {
             (method == "sendTransaction" && sends.fetch_add(1, Ordering::SeqCst) > 0)
                 .then_some(Duration::from_secs(3600))
         });
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let started = tokio::time::Instant::now();
     let outcome = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
@@ -888,7 +933,7 @@ async fn a_hanging_rebroadcast_does_not_delay_the_verdict() {
 async fn rebroadcasts_back_off() {
     // Valid until height 60 (about 20 s); every 2 s would be 11 sends.
     let mock = MockRpc::new(scripted(60, |_| Value::Null));
-    let payer = Keypair::new();
+    let payer = Identity::generate();
     let error = client(&mock)
         .submit(vec![noop(&payer)], &payer, &[], SubmissionConfig::default())
         .await
@@ -908,7 +953,7 @@ async fn one_tick_past_expiry_is_not_expired() {
     let mock = MockRpc::new(scripted(20, after(11, mock::status(30, "confirmed", None))));
     let outcome = client(&mock)
         .send_versioned(
-            &signed(&Keypair::new()),
+            &signed(&Identity::generate()),
             VersionedSendConfig {
                 last_valid_block_height: Some(20),
                 ..VersionedSendConfig::default()
@@ -937,7 +982,7 @@ async fn a_short_status_answer_is_a_failed_read() {
     });
     let outcome = client(&mock)
         .send_versioned(
-            &signed(&Keypair::new()),
+            &signed(&Identity::generate()),
             VersionedSendConfig {
                 last_valid_block_height: Some(20),
                 ..VersionedSendConfig::default()
@@ -952,7 +997,7 @@ async fn a_short_status_answer_is_a_failed_read() {
 async fn a_caller_that_stops_waiting_is_dropped() {
     let mock = MockRpc::new(node(Value::Null));
     let chain = client(&mock);
-    let tx = signed(&Keypair::new());
+    let tx = signed(&Identity::generate());
     let wait = chain.send_versioned(&tx, VersionedSendConfig::default());
     assert!(
         tokio::time::timeout(Duration::from_millis(1_000), wait)
@@ -968,7 +1013,7 @@ async fn a_caller_that_stops_waiting_is_dropped() {
 fn the_confirmer_outlives_its_runtime() {
     let mock = MockRpc::new(node(mock::status(9, "confirmed", None)));
     let chain = client(&mock);
-    let tx = signed(&Keypair::new());
+    let tx = signed(&Identity::generate());
     for _ in 0..2 {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -987,7 +1032,7 @@ async fn each_commitment_reads_its_height_once_per_tick() {
     let mock = MockRpc::new(node(mock::status(9, "finalized", None)));
     let chain = client(&mock);
     let finalized = chain.with_commitment(CommitmentConfig::finalized());
-    let (a, b) = (signed(&Keypair::new()), signed(&Keypair::new()));
+    let (a, b) = (signed(&Identity::generate()), signed(&Identity::generate()));
     let (x, y, z) = tokio::join!(
         chain.send_versioned(&a, VersionedSendConfig::default()),
         chain.send_versioned(&b, VersionedSendConfig::default()),
@@ -1011,7 +1056,10 @@ async fn each_commitment_reads_its_height_once_per_tick() {
 async fn heights_are_read_before_statuses() {
     let mock = MockRpc::new(scripted(1000, after(3, mock::status(9, "confirmed", None))));
     client(&mock)
-        .send_versioned(&signed(&Keypair::new()), VersionedSendConfig::default())
+        .send_versioned(
+            &signed(&Identity::generate()),
+            VersionedSendConfig::default(),
+        )
         .await
         .expect("landed");
     let polls: Vec<String> = mock
@@ -1034,7 +1082,7 @@ async fn send_versioned_rebroadcasts_until_the_verdict() {
     // Landed at the 6th read (2.4 s): sends at 0, 1 and 3 s... but 3 s is
     // after the verdict, so two.
     let mock = MockRpc::new(scripted(1000, after(5, mock::status(9, "confirmed", None))));
-    let tx = signed(&Keypair::new());
+    let tx = signed(&Identity::generate());
     client(&mock)
         .send_versioned(
             &tx,
@@ -1050,4 +1098,80 @@ async fn send_versioned_rebroadcasts_until_the_verdict() {
     assert!(sent.iter().all(|params| params[0] == sent[0][0]));
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(mock.count("sendTransaction"), 2);
+}
+
+#[test]
+fn the_estimate_matches_the_signed_size_and_batches_fit() {
+    let payer = Identity::generate();
+    let other = Identity::generate();
+    let ed25519 = solana_keypair::Keypair::new();
+    let transfer = |to: u8| Instruction {
+        program_id: solana_pubkey::Pubkey::new_from_array([3; 32]),
+        accounts: vec![
+            solana_instruction::AccountMeta::new(payer.pubkey(), true),
+            solana_instruction::AccountMeta::new_readonly(other.pubkey(), true),
+            solana_instruction::AccountMeta::new_readonly(
+                solana_signer::Signer::pubkey(&ed25519),
+                true,
+            ),
+            solana_instruction::AccountMeta::new(
+                solana_pubkey::Pubkey::new_from_array([to; 32]),
+                false,
+            ),
+        ],
+        data: vec![to; 16],
+    };
+    let instructions = vec![transfer(10), transfer(11)];
+    let signed = sign_v2(
+        &payer.pubkey(),
+        &instructions,
+        solana_hash::Hash::new_unique(),
+        TransactionConfig::empty()
+            .with_compute_unit_limit(200_000)
+            .with_priority_fee(5)
+            .with_loaded_accounts_data_size_limit(crate::LOADED_ACCOUNTS_DATA_SIZE_LIMIT),
+        &[&payer, &other, &ed25519],
+    )
+    .expect("two ML-DSA-44 signers and one Ed25519 fit");
+    let estimate = crate::estimate_v2_size(&payer.pubkey(), &instructions).expect("estimate");
+    assert_eq!(estimate, crate::wire_size(&signed).expect("size"));
+    assert!(estimate - 3734 * 2 - 65 < 1000);
+
+    let items: Vec<u8> = (20..60).collect();
+    let batches = crate::batch_to_fit(&payer.pubkey(), &items, |batch| {
+        batch.iter().map(|to| transfer(*to)).collect()
+    })
+    .expect("batches");
+    assert!(batches.len() > 1);
+    assert_eq!(batches.concat(), items);
+    for batch in &batches {
+        let instructions: Vec<_> = batch.iter().map(|to| transfer(*to)).collect();
+        assert!(crate::estimate_v2_size(&payer.pubkey(), &instructions).expect("estimate") <= 8192);
+    }
+}
+
+#[test]
+fn three_ml_dsa_signers_do_not_fit() {
+    let signers = [
+        Identity::generate(),
+        Identity::generate(),
+        Identity::generate(),
+    ];
+    let instruction = Instruction {
+        program_id: solana_pubkey::Pubkey::new_from_array([3; 32]),
+        accounts: signers
+            .iter()
+            .map(|signer| solana_instruction::AccountMeta::new(signer.pubkey(), true))
+            .collect(),
+        data: vec![],
+    };
+    let error = sign_v2(
+        &signers[0].pubkey(),
+        &[instruction],
+        solana_hash::Hash::new_unique(),
+        TransactionConfig::empty(),
+        &[&signers[0], &signers[1], &signers[2]],
+    )
+    .expect_err("too large");
+    assert!(matches!(error, SubmissionError::TooLarge { bytes } if bytes > 3 * 3734));
 }

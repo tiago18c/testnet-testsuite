@@ -1,4 +1,5 @@
 # Vendored upstream artifacts: keep byte-identical to their sources.
+vendor/solana-*/
 crates/sdks/*/idl/
 codegen/pnpm-lock.yaml
 # solana-keygen keypair files

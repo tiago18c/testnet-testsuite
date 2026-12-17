@@ -11,12 +11,11 @@ use manifest_dex_client::{
     SwapOutcome, TokenAmount,
 };
 pub use manifest_dex_client::{TransactionOutcome, find_markets};
-use mtm_chain::{ChainClient, SubmissionConfig};
+use mtm_chain::{ChainClient, SubmissionConfig, TxSigner};
 use mtm_dex_harness::funding::{FundingError, Grant, TestTokenFunder};
 use rust_decimal::Decimal;
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use thiserror::Error;
 use tracing::{Instrument, info, info_span, warn};
 
@@ -115,8 +114,8 @@ impl ManifestOrchestrator {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        payer: Arc<dyn Signer + Send + Sync>,
-        mint_authority: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
+        mint_authority: Arc<dyn TxSigner>,
         config: OrchestrationConfig,
     ) -> Result<Self> {
         let client = ManifestClient::new(

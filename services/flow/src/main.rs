@@ -28,6 +28,7 @@
 //! rounded to micro-USD `Decimal` straight away; nothing downstream sees the
 //! float.
 
+use mtm_chain::{Identity, TxSigner};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -50,9 +51,7 @@ use router_client::{Execution, QuoteRequest, RouteLeg, RouterClient, SwapMode};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use serde::Deserialize;
-use solana_keypair::Keypair;
 use solana_signature::Signature;
-use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use tracing::{debug, error, info, warn};
 
@@ -138,13 +137,13 @@ async fn main() -> Result<()> {
     for name in ["flow_rpc_backoffs_total", "flow_refill_errors_total"] {
         counter!(name).absolute(0);
     }
-    let takers: Vec<Keypair> = (0..flow.takers).map(|i| scenario.taker_wallet(i)).collect();
+    let takers: Vec<Identity> = (0..flow.takers).map(|i| scenario.taker_wallet(i)).collect();
     anyhow::ensure!(!takers.is_empty(), "the flow needs at least one taker");
     // Takers are sharded over OS threads, each with its own single-threaded
     // runtime and clients: one join_all over thousands of takers would run
     // them all on one core. They cannot be spawned onto the multi-threaded
     // runtime instead because `top_up` (and `ChainClient::submit` under it)
-    // hold `&dyn Signer`, which is not `Sync`, across awaits, so the trade
+    // hold `&dyn TxSigner`, which is not `Sync`, across awaits, so the trade
     // futures are not `Send`.
     let shards = std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -213,10 +212,7 @@ struct Flow<'a> {
     chain: ChainClient,
     scenario: &'a Scenario,
     flow: &'a FlowConfig,
-    refill: Option<(
-        std::sync::Arc<dyn Signer + Send + Sync>,
-        std::sync::Arc<dyn Signer + Send + Sync>,
-    )>,
+    refill: Option<(std::sync::Arc<dyn TxSigner>, std::sync::Arc<dyn TxSigner>)>,
     tally: std::sync::Arc<Tally>,
 }
 
@@ -416,7 +412,7 @@ impl Flow<'_> {
     /// with its own seeded RNG, so slow trades never delay other arrivals and
     /// each taker's trade sequence still replays. This shard runs every
     /// `shards`-th taker.
-    async fn run(&self, takers: &[Keypair], shard: usize, shards: usize) -> Result<()> {
+    async fn run(&self, takers: &[Identity], shard: usize, shards: usize) -> Result<()> {
         let loops = takers
             .iter()
             .enumerate()
@@ -429,7 +425,7 @@ impl Flow<'_> {
     /// Keeps one taker running: a loop that errors out is logged and
     /// restarted (with a fresh RNG, so its sequence replays from the start)
     /// instead of silently dropping its share of the load.
-    async fn supervise(&self, index: usize, taker: &Keypair, takers: usize) {
+    async fn supervise(&self, index: usize, taker: &Identity, takers: usize) {
         loop {
             gauge!("flow_takers_alive").increment(1.0);
             let result = self.taker_loop(index, taker, takers).await;
@@ -444,7 +440,7 @@ impl Flow<'_> {
     async fn taker_loop(
         &self,
         index: usize,
-        taker: &Keypair,
+        taker: &Identity,
         takers: usize,
     ) -> Result<std::convert::Infallible> {
         let mut rng = ChaCha8Rng::seed_from_u64(self.flow.rng_seed.wrapping_add(index as u64));
@@ -527,7 +523,7 @@ impl Flow<'_> {
 
     async fn trade(
         &self,
-        taker: &Keypair,
+        taker: &Identity,
         trade: &Trade<'_>,
     ) -> std::result::Result<(), TradeError> {
         let prices = PriceBook::fetch(&self.oracle, self.scenario.config.max_price_age_ms)
@@ -607,8 +603,8 @@ impl Flow<'_> {
             .outcome(Outcome::Error)?;
         let unsigned: VersionedTransaction =
             wincode::deserialize(&bytes).outcome(Outcome::Error)?;
-        let signed =
-            VersionedTransaction::try_new(unsigned.message, &[taker]).outcome(Outcome::Error)?;
+        let signed = VersionedTransaction::try_new_typed(unsigned.message, &[taker])
+            .outcome(Outcome::Error)?;
         let sent = self
             .send_and_confirm(&signed, quote.last_valid_block_height)
             .await;
@@ -687,7 +683,7 @@ impl Flow<'_> {
         }
     }
 
-    async fn refill(&self, taker: &Keypair) -> Result<()> {
+    async fn refill(&self, taker: &Identity) -> Result<()> {
         let Some((faucet, authority)) = &self.refill else {
             return Ok(());
         };
@@ -863,7 +859,8 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().expect("address"));
         drop(listener);
         let chain = ChainClient::new(&url, "confirmed").expect("client");
-        let Err(error) = wallet_balances(&chain, &Keypair::new().pubkey(), &[], None).await else {
+        let Err(error) = wallet_balances(&chain, &Identity::generate().pubkey(), &[], None).await
+        else {
             panic!("a closed port serves nothing");
         };
         assert_eq!(Outcome::of_read(&error), Outcome::RpcRejected);

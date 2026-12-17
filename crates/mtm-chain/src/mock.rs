@@ -49,7 +49,7 @@ use serde_json::{Value, json};
 use solana_rpc_client::rpc_sender::{RpcSender, RpcTransportStats};
 use solana_rpc_client_api::client_error::{Error as ClientError, Result as ClientResult};
 use solana_rpc_client_api::request::{RpcError, RpcRequest};
-use solana_signature::Signature;
+use solana_transaction::versioned::VersionedTransaction;
 
 /// The all-zero hash, base58.
 pub const BLOCKHASH: &str = "11111111111111111111111111111111";
@@ -215,15 +215,23 @@ pub fn statuses(params: &Value, entry: &Value) -> Value {
     with_context(Value::Array(vec![entry.clone(); requested]))
 }
 
-/// The first signature of a base64 wire transaction (`sendTransaction`'s
-/// first param), as the node would echo it.
+/// The status key of a base64 wire transaction (`sendTransaction`'s first
+/// param), as the node would echo it.
 pub fn sent_signature(params: &Value) -> Value {
+    json!(
+        sent_transaction(params)
+            .index_key()
+            .expect("status key")
+            .to_string()
+    )
+}
+
+/// Decodes `sendTransaction`'s first param.
+pub fn sent_transaction(params: &Value) -> VersionedTransaction {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(params[0].as_str().expect("encoded transaction"))
         .expect("base64 transaction");
-    // One-byte shortvec signature count, then the signatures.
-    let signature = Signature::try_from(&bytes[1..65]).expect("signature bytes");
-    json!(signature.to_string())
+    wincode::deserialize(&bytes).expect("wire transaction")
 }
 
 /// A JSON-RPC error response, as `HttpSender` reports one.

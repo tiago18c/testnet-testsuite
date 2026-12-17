@@ -1,7 +1,12 @@
 //! CLI-side plumbing shared by the per-venue orchestrator binaries:
-//! Doppler-injected keypairs, transaction argument groups, mint-pair
+//! Doppler-injected keys, transaction argument groups, mint-pair
 //! enumeration, and the ephemeral-user lifecycle
 //! (save recovery key → fund from faucet → run flow → return funds).
+//!
+//! Identities (faucet, authorities, users) are ML-DSA-44
+//! ([`mtm_chain::Identity`]); Ed25519 keypairs remain only for program IDs,
+//! the program upgrade authority (the Agave CLI deploys) and accounts a
+//! program creates and insists on as signers.
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -13,7 +18,7 @@ use std::{env, fs};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionOutcome};
+use mtm_chain::{ChainClient, Identity, SubmissionConfig, SubmissionOutcome, TxSigner};
 use serde_json::{Value, json};
 use solana_commitment_config::CommitmentConfig;
 use solana_keypair::Keypair;
@@ -93,6 +98,13 @@ pub async fn connected_chain(rpc_url: &str, commitment: Commitment) -> Result<Ch
     Ok(chain)
 }
 
+/// An ML-DSA-44 identity from the environment (`ml-dsa-44:<hex seed>`).
+pub fn identity_from_environment(name: &str) -> Result<Identity> {
+    mtm_chain::keys::identity_from_env(name)
+}
+
+/// An Ed25519 keypair (JSON byte array) from the environment: program IDs,
+/// the program upgrade authority and program-required account signers only.
 pub fn keypair_from_environment(name: &str) -> Result<Keypair> {
     keypair_from_encoded(
         &env::var(name).with_context(|| format!("environment variable {name} is unset"))?,
@@ -100,8 +112,24 @@ pub fn keypair_from_environment(name: &str) -> Result<Keypair> {
     .with_context(|| format!("{name} is not a valid keypair"))
 }
 
-pub fn signer_from_environment(name: &str) -> Result<Arc<dyn Signer + Send + Sync>> {
-    Ok(Arc::new(keypair_from_environment(name)?))
+pub fn signer_from_environment(name: &str) -> Result<Arc<dyn TxSigner>> {
+    Ok(Arc::new(identity_from_environment(name)?))
+}
+
+/// Either scheme, by format: an identity (`ml-dsa-44:…`) or an Ed25519
+/// JSON byte array. For lists that mix them, e.g. operator wallets (the
+/// program authority stays Ed25519 for the Agave CLI).
+pub fn any_signer_from_environment(name: &str) -> Result<Arc<dyn TxSigner>> {
+    let value = env::var(name).with_context(|| format!("environment variable {name} is unset"))?;
+    if value.trim().starts_with(mtm_chain::keys::IDENTITY_PREFIX) {
+        Ok(Arc::new(Identity::decode(&value).with_context(|| {
+            format!("{name} is not a valid identity")
+        })?))
+    } else {
+        Ok(Arc::new(keypair_from_encoded(&value).with_context(
+            || format!("{name} is not a valid keypair"),
+        )?))
+    }
 }
 
 pub fn keypair_from_encoded(encoded: &str) -> Result<Keypair> {
@@ -114,7 +142,7 @@ pub fn keypair_from_encoded(encoded: &str) -> Result<Keypair> {
 }
 
 /// Use an explicit public key, or read it from a named variable that holds
-/// either the address itself or the keypair. Accepting an address lets
+/// the address itself, an identity or an Ed25519 keypair. Accepting an address lets
 /// commands that only need it run without the secret in their environment.
 pub fn resolve_pubkey(value: Option<Pubkey>, keypair_env: &str, label: &str) -> Result<Pubkey> {
     if let Some(pubkey) = value {
@@ -126,8 +154,15 @@ pub fn resolve_pubkey(value: Option<Pubkey>, keypair_env: &str, label: &str) -> 
     {
         return Ok(pubkey);
     }
-    keypair_from_environment(keypair_env)
-        .map(|keypair| keypair.pubkey())
+    let value = env::var(keypair_env)
+        .with_context(|| format!("environment variable {keypair_env} is unset"))?;
+    if value.trim().starts_with(mtm_chain::keys::IDENTITY_PREFIX) {
+        return Identity::decode(&value)
+            .map(|identity| identity.pubkey())
+            .with_context(|| format!("derive {label} address from {keypair_env}"));
+    }
+    keypair_from_encoded(&value)
+        .map(|keypair| Signer::pubkey(&keypair))
         .with_context(|| format!("derive {label} address from {keypair_env}"))
 }
 
@@ -197,7 +232,7 @@ pub struct EphemeralTarget<P> {
 
 type FundedUser<P> = (
     EphemeralTarget<P>,
-    Arc<dyn Signer + Send + Sync>,
+    Arc<dyn TxSigner>,
     PathBuf,
     SubmissionOutcome,
 );
@@ -217,23 +252,23 @@ pub struct EphemeralConfig {
 /// SOL already sent to the remaining users; failures are reported together.
 pub async fn run_ephemeral_users<P, T, F, Fut>(
     chain: &ChainClient,
-    faucet: Arc<dyn Signer + Send + Sync>,
+    faucet: Arc<dyn TxSigner>,
     config: &EphemeralConfig,
     targets: Vec<EphemeralTarget<P>>,
     mut flow: F,
 ) -> Result<Vec<EphemeralRun<P, T>>>
 where
-    F: FnMut(&P, Arc<dyn Signer + Send + Sync>) -> Fut,
+    F: FnMut(&P, Arc<dyn TxSigner>) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
     prepare_recovery_dir(&config.recovery_dir)?;
     let mut funded: Vec<FundedUser<P>> = Vec::with_capacity(targets.len());
     for target in targets {
-        let user = Arc::new(Keypair::new());
+        let user = Arc::new(Identity::generate());
         let user_pubkey = user.pubkey();
-        let recovery_path = save_recovery_keypair(&config.recovery_dir, &user)?;
-        tracing::info!(target = %target.label, user = %user_pubkey, recovery_file = %recovery_path.display(), "saved ephemeral user recovery keypair");
-        let user: Arc<dyn Signer + Send + Sync> = user;
+        let recovery_path = save_recovery_identity(&config.recovery_dir, &user)?;
+        tracing::info!(target = %target.label, user = %user_pubkey, recovery_file = %recovery_path.display(), "saved ephemeral user recovery identity");
+        let user: Arc<dyn TxSigner> = user;
         let startup_funding = match transfer_lamports(
             chain,
             faucet.as_ref(),
@@ -342,9 +377,10 @@ fn prepare_recovery_dir(dir: &Path) -> Result<()> {
         .with_context(|| format!("restrict recovery directory {}", dir.display()))
 }
 
-fn save_recovery_keypair(dir: &Path, user: &Keypair) -> Result<PathBuf> {
-    let path = dir.join(format!("{}.json", user.pubkey()));
-    let bytes = serde_json::to_vec(user.to_bytes().as_slice())?;
+/// `<dir>/<address>.mldsa`, holding [`Identity::encode`].
+fn save_recovery_identity(dir: &Path, user: &Identity) -> Result<PathBuf> {
+    let path = dir.join(format!("{}.mldsa", user.pubkey()));
+    let bytes = user.encode().into_bytes();
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -357,10 +393,15 @@ fn save_recovery_keypair(dir: &Path, user: &Keypair) -> Result<PathBuf> {
 }
 
 /// Return every listed token balance (closing the ATAs) and then all SOL.
+///
+/// The user pays for its token returns, so those carry one ML-DSA-44
+/// signature; only the final sweep, a lone transfer, is paid by the faucet
+/// (two signatures, 7468 bytes, well inside 8192 with that small message)
+/// so the user's balance can reach exactly zero.
 pub async fn reclaim_user_funds(
     chain: &ChainClient,
-    faucet: &dyn Signer,
-    user: &dyn Signer,
+    faucet: &dyn TxSigner,
+    user: &dyn TxSigner,
     mints: &[Pubkey],
     submission: SubmissionConfig,
 ) -> Result<Recovery> {
@@ -393,8 +434,8 @@ pub async fn reclaim_user_funds(
 
 async fn return_token_balance(
     chain: &ChainClient,
-    faucet: &dyn Signer,
-    user: &dyn Signer,
+    faucet: &dyn TxSigner,
+    user: &dyn TxSigner,
     mint: Pubkey,
     submission: SubmissionConfig,
 ) -> Result<Option<SubmissionOutcome>> {
@@ -422,8 +463,9 @@ async fn return_token_balance(
     let destination = spl::associated_token_address(&faucet.pubkey(), &mint, &token_program);
     let mut instructions = Vec::new();
     if amount > 0 {
+        // The user pays (it is the fee payer here); the ATA is the faucet's.
         instructions.push(spl::create_associated_token_account_idempotent(
-            &faucet.pubkey(),
+            &user.pubkey(),
             &faucet.pubkey(),
             &mint,
             &token_program,
@@ -456,16 +498,14 @@ async fn return_token_balance(
         return Ok(None);
     }
     Ok(Some(
-        chain
-            .submit(instructions, faucet, &[user], submission)
-            .await?,
+        chain.submit(instructions, user, &[], submission).await?,
     ))
 }
 
 pub async fn transfer_lamports(
     chain: &ChainClient,
-    fee_payer: &dyn Signer,
-    source: &dyn Signer,
+    fee_payer: &dyn TxSigner,
+    source: &dyn TxSigner,
     destination: Pubkey,
     lamports: u64,
     submission: SubmissionConfig,
@@ -514,11 +554,28 @@ mod tests {
     }
 
     #[test]
+    fn resolves_an_identity_address() {
+        let identity = Identity::generate();
+        // SAFETY of the test: the variable name is unique to this test.
+        let name = "MTM_HARNESS_TEST_IDENTITY_RESOLVE";
+        // Edition 2024: mutating the environment is unsafe; this test owns
+        // the variable.
+        #[allow(unsafe_code)]
+        unsafe {
+            env::set_var(name, identity.encode());
+        }
+        assert_eq!(
+            resolve_pubkey(None, name, "test").expect("resolves"),
+            identity.pubkey()
+        );
+    }
+
+    #[test]
     fn keypair_round_trips_through_json() {
         let keypair = Keypair::new();
         let encoded = serde_json::to_string(keypair.to_bytes().as_slice()).expect("encodes");
         let decoded = keypair_from_encoded(&encoded).expect("decodes");
-        assert_eq!(decoded.pubkey(), keypair.pubkey());
+        assert_eq!(Signer::pubkey(&decoded), Signer::pubkey(&keypair));
         assert!(keypair_from_encoded("[1,2,3]").is_err());
     }
 }

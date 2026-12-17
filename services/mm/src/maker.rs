@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use metrics::{counter, gauge, histogram};
-use mtm_chain::ChainClient;
 use mtm_chain::tag::TxTag;
+use mtm_chain::{ChainClient, Identity, TxSigner};
 use mtm_scenario::funding::token_balance;
 use mtm_scenario::pricing::PriceBook;
 use mtm_scenario::venue::to_ui;
@@ -15,9 +15,7 @@ use mtm_scenario::{HedgeConfig, MakerConfig, Scenario, Strategy, Token};
 use oracle_client::OracleClient;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
-use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use tracing::{info, warn};
 
 use crate::{arb, clmm, clob};
@@ -26,14 +24,14 @@ pub struct Ctx {
     pub chain: ChainClient,
     pub scenario: Arc<Scenario>,
     pub maker: MakerConfig,
-    pub wallet: Arc<Keypair>,
+    pub wallet: Arc<Identity>,
     pub base: Token,
     pub quote: Token,
     pub pool: Pubkey,
     pub oracle: OracleClient,
     pub state_dir: PathBuf,
     /// Hedging settings and the test-token mint authority, when on.
-    pub hedger: Option<(HedgeConfig, Arc<dyn Signer + Send + Sync>)>,
+    pub hedger: Option<(HedgeConfig, Arc<dyn TxSigner>)>,
 }
 
 impl Ctx {
@@ -42,7 +40,7 @@ impl Ctx {
         scenario: Arc<Scenario>,
         maker: MakerConfig,
         state_dir: PathBuf,
-        hedger: Option<(HedgeConfig, Arc<dyn Signer + Send + Sync>)>,
+        hedger: Option<(HedgeConfig, Arc<dyn TxSigner>)>,
     ) -> Result<Self> {
         let pool = scenario
             .pool_address(&chain, maker.venue, &maker.base, &maker.quote)

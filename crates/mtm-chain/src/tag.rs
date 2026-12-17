@@ -108,7 +108,7 @@ pub(crate) fn record_outcome<T>(result: &Result<T, SubmissionError>, elapsed: Du
 
 /// `(outcome, error kind)`. Outcomes: `landed`, `failed` (on chain),
 /// `simulation_failed`, `rejected` (by the RPC), `expired`, `ambiguous`,
-/// `client` (no blockhash, signing). The error kind is the transaction
+/// `client` (no blockhash, signing, over the size limit). The error kind is the transaction
 /// error's variant with a custom program code kept (bounded by the
 /// programs' error enums), instruction indexes dropped.
 pub(crate) fn classify<T>(result: &Result<T, SubmissionError>) -> (&'static str, String) {
@@ -122,6 +122,7 @@ pub(crate) fn classify<T>(result: &Result<T, SubmissionError>) -> (&'static str,
         Err(SubmissionError::SimulationRpc(_)) => ("client", "simulation_rpc".to_owned()),
         Err(SubmissionError::Blockhash(_)) => ("client", "blockhash".to_owned()),
         Err(SubmissionError::Signing(_)) => ("client", "signing".to_owned()),
+        Err(SubmissionError::TooLarge { .. }) => ("client", "too_large".to_owned()),
         Err(SubmissionError::Expired { .. }) => ("expired", String::new()),
         Err(SubmissionError::AmbiguousConfirmation { .. }) => ("ambiguous", String::new()),
     }

@@ -13,11 +13,10 @@ use std::str::FromStr;
 use anyhow::{Context, Result, bail};
 pub use config::*;
 use mtm_chain::ChainClient;
+use mtm_chain::Identity;
 use mtm_dex_harness::spl;
 use sha2::{Digest, Sha256};
-use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 
 /// A token with its on-chain facts.
 #[derive(Debug, Clone)]
@@ -222,19 +221,19 @@ impl Scenario {
     }
 
     /// Deterministic wallet for a role, e.g. `maker/clob-jup` or `taker/0`.
-    pub fn wallet(&self, label: &str) -> Keypair {
-        derive_keypair(&self.seed, label)
+    pub fn wallet(&self, label: &str) -> Identity {
+        derive_identity(&self.seed, label)
     }
 
-    pub fn maker_wallet(&self, maker: &str) -> Keypair {
+    pub fn maker_wallet(&self, maker: &str) -> Identity {
         self.wallet(&format!("maker/{maker}"))
     }
 
-    pub fn arb_wallet(&self, bot: &str) -> Keypair {
+    pub fn arb_wallet(&self, bot: &str) -> Identity {
         self.wallet(&format!("arb/{bot}"))
     }
 
-    pub fn taker_wallet(&self, index: u32) -> Keypair {
+    pub fn taker_wallet(&self, index: u32) -> Identity {
         self.wallet(&format!("taker/{index}"))
     }
 
@@ -315,15 +314,15 @@ impl Scenario {
     }
 }
 
-/// Ed25519 seed = `sha256(secret || "/" || label)`.
-pub fn derive_keypair(secret: &str, label: &str) -> Keypair {
+/// ML-DSA-44 identity whose seed is `sha256(secret || "/" || label)`.
+pub fn derive_identity(secret: &str, label: &str) -> Identity {
     let digest = Sha256::digest(format!("{secret}/{label}").as_bytes());
-    let mut seed = [0_u8; 32];
+    let mut seed = zeroize::Zeroizing::new([0_u8; 32]);
     seed.copy_from_slice(&digest);
-    Keypair::new_from_array(seed)
+    Identity::from_seed(&seed)
 }
 
-/// An env var holding either a base58 public key or a JSON keypair.
+/// An env var holding a base58 public key, an identity or a JSON keypair.
 pub fn pubkey_from_env(name: &str) -> Result<Pubkey> {
     let value =
         std::env::var(name).with_context(|| format!("environment variable {name} is unset"))?;
@@ -331,9 +330,14 @@ pub fn pubkey_from_env(name: &str) -> Result<Pubkey> {
     if let Ok(pubkey) = Pubkey::from_str(value) {
         return Ok(pubkey);
     }
+    if value.starts_with(mtm_chain::keys::IDENTITY_PREFIX) {
+        return Identity::decode(value)
+            .map(|identity| identity.pubkey())
+            .with_context(|| format!("{name} is not a valid identity"));
+    }
     mtm_dex_harness::cli::keypair_from_encoded(value)
-        .map(|keypair| keypair.pubkey())
-        .with_context(|| format!("{name} is neither a public key nor a keypair"))
+        .map(|keypair| solana_signer::Signer::pubkey(&keypair))
+        .with_context(|| format!("{name} is neither a public key, an identity nor a keypair"))
 }
 
 #[cfg(test)]
@@ -342,10 +346,10 @@ mod tests {
 
     #[test]
     fn wallets_are_deterministic_and_distinct() {
-        let a = derive_keypair("seed", "maker/a").pubkey();
-        assert_eq!(a, derive_keypair("seed", "maker/a").pubkey());
-        assert_ne!(a, derive_keypair("seed", "maker/b").pubkey());
-        assert_ne!(a, derive_keypair("other", "maker/a").pubkey());
+        let a = derive_identity("seed", "maker/a").pubkey();
+        assert_eq!(a, derive_identity("seed", "maker/a").pubkey());
+        assert_ne!(a, derive_identity("seed", "maker/b").pubkey());
+        assert_ne!(a, derive_identity("other", "maker/a").pubkey());
     }
 
     #[test]

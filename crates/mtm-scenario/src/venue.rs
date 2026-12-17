@@ -2,11 +2,10 @@
 //! trade size that moves a pool to a target price, and swap execution.
 
 use anyhow::{Context, Result};
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionOutcome};
+use mtm_chain::{ChainClient, SubmissionConfig, SubmissionOutcome, TxSigner};
 use mtm_venues::{LegQuote, PoolSnapshot};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
-use solana_signer::Signer;
 
 use crate::Token;
 
@@ -158,7 +157,7 @@ pub fn to_ui(token: &Token, atoms: u64) -> Decimal {
 /// Execute a quoted leg as one top-level venue swap signed by `owner`.
 pub async fn execute(
     chain: &ChainClient,
-    owner: &(dyn Signer + Send + Sync),
+    owner: &dyn TxSigner,
     snapshot: &PoolSnapshot,
     quote: &LegQuote,
     priority_fee_micro_lamports: u64,

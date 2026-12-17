@@ -15,7 +15,7 @@ use anchor_lang::prelude::AccountMeta as LegacyAccountMeta;
 use anchor_lang::solana_program::instruction::Instruction as LegacyInstruction;
 use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
 use metrics::{counter, histogram};
-use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError};
+use mtm_chain::{ChainClient, SubmissionConfig, SubmissionError, TxSigner};
 use raydium_clmm_interface::libraries::{fixed_point_64, liquidity_math, tick_math};
 use raydium_clmm_interface::states::{
     self, AmmConfig, PersonalPositionState, PoolState, TickArrayBitmapExtension, TickArrayState,
@@ -63,7 +63,7 @@ pub fn derive_pool_address(
 pub struct RaydiumClmmClient {
     chain: ChainClient,
     program_id: Pubkey,
-    payer: Arc<dyn Signer + Send + Sync>,
+    payer: Arc<dyn TxSigner>,
     slippage_bps: u16,
     submission: SubmissionConfig,
 }
@@ -73,7 +73,7 @@ impl RaydiumClmmClient {
     pub fn new(
         chain: ChainClient,
         program_id: Pubkey,
-        payer: Arc<dyn Signer + Send + Sync>,
+        payer: Arc<dyn TxSigner>,
         slippage_bps: u16,
         compute_unit_limit: u32,
         priority_fee_micro_lamports: u64,
@@ -312,7 +312,7 @@ impl RaydiumClmmClient {
             let mut instructions = self.position_ata_instructions(&bundle);
             self.ensure_position_balances(&bundle, &quote)?;
             let nft_mint = Keypair::new();
-            let position_nft_mint = nft_mint.pubkey();
+            let position_nft_mint = Signer::pubkey(&nft_mint);
             let accounts = self.position_addresses(
                 params.pool,
                 position_nft_mint,
@@ -755,7 +755,7 @@ impl RaydiumClmmClient {
     async fn submit(
         &self,
         instructions: Vec<Instruction>,
-        additional_signers: &[&dyn Signer],
+        additional_signers: &[&dyn TxSigner],
     ) -> Result<TransactionOutcome> {
         match self
             .chain

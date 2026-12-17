@@ -94,7 +94,7 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    // Venue futures hold `&dyn Signer` across awaits (not `Send`), so the
+    // Venue futures hold `&dyn TxSigner` across awaits (not `Send`), so the
     // makers share one thread; they are I/O-bound.
     let local = tokio::task::LocalSet::new();
     let (stop, stopped) = tokio::sync::watch::channel(false);

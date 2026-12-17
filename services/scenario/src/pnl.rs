@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use futures::StreamExt;
-use mtm_chain::ChainClient;
+use mtm_chain::{ChainClient, TxSigner};
 use mtm_scenario::funding::balances;
 use mtm_scenario::pricing::PriceBook;
 use mtm_scenario::venue::to_ui;
@@ -26,7 +26,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use solana_signer::null_signer::NullSigner;
 
 use crate::rpc::{JsonRpc, RpcError, backoff};
@@ -243,7 +242,7 @@ async fn venue_holdings(
             // (not the mm's state file, which is briefly absent while a
             // position is re-centred).
             let nfts = position_nfts(rpc, &wallet).await?;
-            let reader: Arc<dyn Signer + Send + Sync> = Arc::new(NullSigner::new(&wallet));
+            let reader: Arc<dyn TxSigner> = Arc::new(NullSigner::new(&wallet));
             let program = scenario.programs.of(venue);
             let confirmed = CommitmentConfig::confirmed();
             for mint in nfts {

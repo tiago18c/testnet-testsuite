@@ -21,7 +21,6 @@ use solana_instruction::Instruction;
 use solana_message::VersionedMessage;
 use solana_message::v1::{self, TransactionConfig};
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
 
 use crate::AppState;
@@ -198,24 +197,28 @@ fn create_ata_idempotent(owner: &Pubkey, mint: &Pubkey, token_program: &Pubkey) 
     }
 }
 
-/// Hard per-transaction limits of v1 messages (SIMD-0385). V1 has no
-/// address lookup tables, so every account the route touches counts
-/// against `MAX_ADDRESSES`.
-pub const MAX_TX_BYTES: usize = v1::MAX_TRANSACTION_SIZE;
-pub const MAX_ACCOUNTS: usize = v1::MAX_ADDRESSES as usize;
-pub const MAX_INSTRUCTIONS: usize = v1::MAX_INSTRUCTIONS as usize;
+/// Per-transaction limits of v2 transactions (SIMD-0759: a v1 message,
+/// SIMD-0385, with typed signatures). Neither has address lookup tables, so
+/// every account the route touches counts against `MAX_ACCOUNTS`. The byte
+/// limit covers the payer's signature: 3734 bytes for an ML-DSA-44 payer,
+/// leaving 4458 for the message (v1 allowed 4096 for everything). The
+/// account and instruction caps are SIMD-0385's 64, kept although the SDK
+/// now validates only the 255 encoding bound.
+pub const MAX_TX_BYTES: usize = mtm_chain::MAX_TRANSACTION_BYTES;
+pub const MAX_ACCOUNTS: usize = 64;
+pub const MAX_INSTRUCTIONS: usize = 64;
 /// Runtime cap on a transaction's compute-unit limit.
 pub const MAX_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
 
-/// A route that does not fit one v1 transaction. The API narrows the plan
+/// A route that does not fit one v2 transaction. The API narrows the plan
 /// and retries on any of these.
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum RouteTooLarge {
-    #[error("route needs {0} bytes (v1 limit {MAX_TX_BYTES})")]
+    #[error("route needs {0} bytes (v2 limit {MAX_TX_BYTES})")]
     Bytes(usize),
-    #[error("route touches {0} accounts (v1 limit {MAX_ACCOUNTS})")]
+    #[error("route touches {0} accounts (limit {MAX_ACCOUNTS})")]
     Accounts(usize),
-    #[error("route needs {0} instructions (v1 limit {MAX_INSTRUCTIONS})")]
+    #[error("route needs {0} instructions (limit {MAX_INSTRUCTIONS})")]
     Instructions(usize),
 }
 
@@ -265,9 +268,11 @@ pub fn priority_fee_lamports(compute_unit_limit: u32, micro_lamports_per_cu: u64
     (u128::from(compute_unit_limit) * u128::from(micro_lamports_per_cu)).div_ceil(1_000_000) as u64
 }
 
-/// Compile `instructions` into an unsigned v1 transaction and check it
-/// against every v1 limit.
-pub fn compile_v1(
+/// Compile `instructions` into an unsigned v2 transaction and check it
+/// against every limit. The placeholder signatures are Ed25519-sized; the
+/// byte check counts each signer at its real scheme (ML-DSA-44 for
+/// off-curve addresses), so the caller's signed copy fits.
+pub fn compile_v2(
     payer: &Pubkey,
     instructions: &[Instruction],
     budget: Budget,
@@ -286,23 +291,19 @@ pub fn compile_v1(
         return Err(RouteTooLarge::Accounts(message.account_keys.len()).into());
     }
     message.validate().context("invalid v1 message")?;
-    let tx = VersionedTransaction {
-        signatures: vec![Signature::default(); usize::from(message.header.num_required_signatures)],
-        message: VersionedMessage::V1(message),
-    };
-    let bytes = wincode::serialize(&tx)
-        .context("serializing transaction")?
-        .len();
+    let bytes = mtm_chain::estimate_v2_size(payer, instructions)?;
     if bytes > MAX_TX_BYTES {
         return Err(RouteTooLarge::Bytes(bytes).into());
     }
-    Ok(tx)
+    Ok(VersionedTransaction::new_unsigned(VersionedMessage::V2(
+        message,
+    )))
 }
 
 /// Whether the route fits one v1 transaction (no RPC: size and account
 /// counts do not depend on the blockhash).
 pub fn check_fits(state: &AppState, user: &Pubkey, assembled: &Assembled) -> anyhow::Result<()> {
-    compile_v1(
+    compile_v2(
         user,
         &assembled.instructions,
         Budget::for_route(state, assembled),
@@ -328,7 +329,7 @@ pub fn route_tx(state: &AppState, user: &Pubkey, assembled: &Assembled) -> anyho
         .tip
         .current()
         .map_err(|error| AssemblyFault::Rpc(format!("blockhash: {error}")))?;
-    let tx = compile_v1(
+    let tx = compile_v2(
         user,
         &assembled.instructions,
         Budget::for_route(state, assembled),
@@ -376,23 +377,24 @@ mod tests {
     }
 
     #[test]
-    fn v1_limits_are_enforced() {
-        let payer = Pubkey::new_from_array([250; 32]);
-        let tx = compile_v1(&payer, &[ix(40, 100)], budget(), Hash::default()).expect("fits");
-        assert!(matches!(tx.message, VersionedMessage::V1(_)));
+    fn v2_limits_are_enforced() {
+        // An off-curve payer signs with ML-DSA-44 (3734 bytes).
+        let payer = mtm_chain::Identity::from_seed(&[250; 32]).pubkey();
+        let tx = compile_v2(&payer, &[ix(40, 100)], budget(), Hash::default()).expect("fits");
+        assert!(matches!(tx.message, VersionedMessage::V2(_)));
         // 63 unique accounts + payer + program = 65 addresses
-        let too_wide = compile_v1(&payer, &[ix(63, 10)], budget(), Hash::default());
+        let too_wide = compile_v2(&payer, &[ix(63, 10)], budget(), Hash::default());
         assert_eq!(too_large(too_wide), Some(RouteTooLarge::Accounts(65)));
-        let too_big = compile_v1(
+        let too_big = compile_v2(
             &payer,
-            &[ix(4, 3_000), ix(4, 1_000)],
+            &[ix(4, 3_500), ix(4, 1_000)],
             budget(),
             Hash::default(),
         );
         assert!(matches!(too_large(too_big), Some(RouteTooLarge::Bytes(_))));
         let too_many: Vec<Instruction> = (0..65).map(|_| ix(1, 0)).collect();
         assert_eq!(
-            too_large(compile_v1(&payer, &too_many, budget(), Hash::default())),
+            too_large(compile_v2(&payer, &too_many, budget(), Hash::default())),
             Some(RouteTooLarge::Instructions(65))
         );
     }
@@ -400,7 +402,7 @@ mod tests {
     #[test]
     fn v1_round_trips_through_wincode() {
         let payer = Pubkey::new_from_array([250; 32]);
-        let tx = compile_v1(&payer, &[ix(3, 8)], budget(), Hash::default()).expect("fits");
+        let tx = compile_v2(&payer, &[ix(3, 8)], budget(), Hash::default()).expect("fits");
         let bytes = wincode::serialize(&tx).expect("serializes");
         let back: VersionedTransaction = wincode::deserialize(&bytes).expect("deserializes");
         assert_eq!(back, tx);

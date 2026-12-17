@@ -3,14 +3,13 @@
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
-use mtm_chain::{ChainClient, SubmissionConfig};
+use mtm_chain::{ChainClient, SubmissionConfig, TxSigner};
 use mtm_dex_harness::spl;
 use rust_decimal::Decimal;
 use solana_account_decoder_client_types::UiAccountEncoding;
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 use solana_rpc_client_api::config::RpcAccountInfoConfig;
-use solana_signer::Signer;
 
 use crate::Token;
 use crate::venue::to_atoms;
@@ -207,8 +206,8 @@ pub enum Funding {
 /// `owner` holds at least `sol` and every `(token, amount)` per `funding`.
 pub async fn top_up(
     chain: &ChainClient,
-    faucet: &dyn Signer,
-    mint_authority: &dyn Signer,
+    faucet: &dyn TxSigner,
+    mint_authority: &dyn TxSigner,
     owner: &Pubkey,
     sol: Decimal,
     tokens: &[(&Token, Decimal)],
@@ -264,16 +263,23 @@ pub async fn top_up(
         ]);
         outcome.minted.push((token.name.clone(), target - balance));
     }
-    // A legacy transaction fits the SOL transfer plus four (create ATA,
-    // mint) pairs; larger inventories go out in several transactions, whole
-    // groups at a time.
-    const PER_TRANSACTION: usize = 9;
+    // Whole groups per transaction, as many as fit: the faucet and the mint
+    // authority are both ML-DSA-44 signers (7468 bytes of the 8192), which
+    // leaves room for the SOL transfer plus about two (create ATA, mint)
+    // pairs.
     let mut transactions: Vec<Vec<Instruction>> = Vec::new();
     for group in groups {
-        match transactions.last_mut() {
-            Some(last) if last.len() + group.len() <= PER_TRANSACTION => last.extend(group),
-            _ => transactions.push(group),
+        if let Some(last) = transactions.last_mut() {
+            let mut joined = last.clone();
+            joined.extend(group.iter().cloned());
+            if mtm_chain::estimate_v2_size(&faucet.pubkey(), &joined)?
+                <= mtm_chain::MAX_TRANSACTION_BYTES
+            {
+                *last = joined;
+                continue;
+            }
         }
+        transactions.push(group);
     }
     for chunk in transactions {
         // The mint authority signs only when the chunk mints.
@@ -282,7 +288,7 @@ pub async fn top_up(
                 .iter()
                 .any(|meta| meta.is_signer && meta.pubkey == mint_authority.pubkey())
         });
-        let signers: &[&dyn Signer] = if mints { &[mint_authority] } else { &[] };
+        let signers: &[&dyn TxSigner] = if mints { &[mint_authority] } else { &[] };
         chain
             .submit(chunk, faucet, signers, SubmissionConfig::default())
             .await

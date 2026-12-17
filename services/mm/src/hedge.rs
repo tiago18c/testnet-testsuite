@@ -19,7 +19,6 @@ use mtm_scenario::pricing::PriceBook;
 use mtm_scenario::venue::{to_atoms, to_ui};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
-use solana_signer::Signer;
 use tracing::{info, warn};
 
 use crate::maker::Ctx;

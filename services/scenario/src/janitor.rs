@@ -22,14 +22,12 @@ use futures::StreamExt;
 use janitor_interface::{
     MAX_TARGETS_PER_TRANSACTION, MAX_TOKEN_ACCOUNTS_PER_TRANSACTION, close, close_token_accounts,
 };
-use mtm_chain::{ChainClient, SubmissionConfig};
+use mtm_chain::{ChainClient, SubmissionConfig, TxSigner};
 use mtm_dex_harness::spl;
 use mtm_scenario::{Programs, Scenario};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
-use solana_signer::Signer;
 use tracing::info;
 
 use crate::rpc::JsonRpc;
@@ -748,7 +746,7 @@ async fn close_vaults(
     chain: &ChainClient,
     rpc: &JsonRpc,
     scenario: &Scenario,
-    authority: &Keypair,
+    authority: &dyn TxSigner,
     config: SubmissionConfig,
 ) -> Result<(Value, u64)> {
     let mints: Vec<Pubkey> = scenario.tokens.values().map(|token| token.mint).collect();
@@ -808,7 +806,7 @@ pub async fn run(
     chain: &ChainClient,
     rpc: &JsonRpc,
     scenario: &Scenario,
-    authority: &Keypair,
+    authority: &dyn TxSigner,
     elf: &[u8],
 ) -> Result<Value> {
     let programs = &scenario.programs;
