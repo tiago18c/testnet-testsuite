@@ -207,8 +207,9 @@ scenario-pqc: (scenario-with PQC_CONFIG "pqc" "up")
 scenario-status-pqc: (scenario-with PQC_CONFIG "pqc" "status")
 scenario-teardown-pqc: (scenario-with PQC_CONFIG "pqc" "teardown")
 
-# Deploy the forks, bootstrap and run every service, then start observability.
-scenario-dev: scenario-deploy-dev scenario-up-dev scenario-observe
+# Deploy the forks, then bootstrap and run every service (`up` starts
+# observability too).
+scenario-dev: scenario-deploy-dev scenario-up-dev
 
 scenario-observe:
     bootstrap/scenario/scenario.sh observe

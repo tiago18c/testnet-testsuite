@@ -7,11 +7,12 @@
 #                                       (e.g. left as the janitor) is refused, or upgraded
 #                                       to the artifact with SCENARIO_UPGRADE_PROGRAMS=1
 #   scenario.sh up [local|devnet|testnet|pqc]      build, check every DEX program runs its recorded
-#                                       code (by hash), start every service, bootstrap
+#                                       code (by hash), start observability (as `observe`;
+#                                       SCENARIO_OBSERVE=0 skips it), every service, bootstrap
 #   scenario.sh bootstrap [local|devnet|testnet|pqc]   tokens + pools + wallet top-ups only
 #   scenario.sh status [local|devnet|testnet|pqc]  pools, wallets, processes
 #   scenario.sh observe                 Prometheus :9190 + Grafana :3100 (dashboard
-#                                       "mtm — market-making scenario")
+#                                       "mtm — market-making scenario"); `up` starts it too
 #   scenario.sh watch [local|devnet|testnet|pqc]  chain-watch alone (API :8183, metrics :9185):
 #                                       slots, blocks, versions, feature gates into
 #                                       .scenario/runs/<run id>/run.db. `up` starts it too.
@@ -574,7 +575,7 @@ observe() {
     return
   fi
   command -v prometheus >/dev/null && command -v grafana >/dev/null || {
-    echo "need docker (or prometheus + grafana binaries on PATH) for observability" >&2; exit 1; }
+    echo "need docker (or prometheus + grafana binaries on PATH) for observability" >&2; return 1; }
   start prometheus prometheus --config.file="$root/ops/prometheus.scenario.yml" \
     --web.listen-address=127.0.0.1:9190 --storage.tsdb.path="$state/prometheus" \
     --storage.tsdb.retention.time=90d
@@ -597,7 +598,7 @@ observe() {
 
 case "$cmd" in
   observe)
-    observe
+    observe || exit 1
     ;;
   watch)
     cargo build -q $build_flag -p chain-watch -p scenario
@@ -629,6 +630,12 @@ case "$cmd" in
         exit 1
       }
     fi
+    # Observability first, like chain-watch, so the dashboards cover the
+    # bootstrap too. Idempotent; without Docker or the binaries the scenario
+    # runs unobserved.
+    if [[ "${SCENARIO_OBSERVE:-1}" != 0 ]]; then
+      observe || echo "up: observability not started (above); continuing without it" >&2
+    fi
     watch
     tokens
     # Supervised: the oracle exits when any of its tasks dies, and comes
@@ -648,7 +655,8 @@ case "$cmd" in
     sleep "${SCENARIO_WARMUP_S:-20}"
     start flow "$bin/flow"
     start arb "$bin/arb"
-    echo "scenario up — oracle :8180, router :8181, chain-watch :8183; metrics :9180-9185"
+    echo "scenario up — oracle :8180, router :8181, chain-watch :8183; metrics :9180-9185" \
+      "$([[ "${SCENARIO_OBSERVE:-1}" != 0 ]] && echo "; grafana :3100, prometheus :9190")"
     ;;
   bootstrap)
     build

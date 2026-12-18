@@ -126,9 +126,11 @@ Scenario ports (oracle 8180, router 8181, chain-watch 8183, metrics
 9180–9185, node-exporter 9186, Prometheus 9190, Grafana 3100) are chosen so the
 default `just up` stack can run alongside.
 
-`just scenario-observe` uses `ops/compose.scenario.yaml` when Docker is usable
-and otherwise runs `prometheus` and `grafana` binaries from `PATH` as the
-current user. Debug builds: `SCENARIO_BUILD=debug`.
+`up` starts observability itself (`SCENARIO_OBSERVE=0` skips it);
+`just scenario-observe` starts it alone. Either uses `ops/compose.scenario.yaml`
+when Docker is usable and otherwise runs `prometheus` and `grafana` binaries
+from `PATH` as the current user. Without either, `up` warns and runs the
+scenario unobserved. Debug builds: `SCENARIO_BUILD=debug`.
 
 ### Testnet
 
@@ -183,7 +185,7 @@ and `teardown` ask for the command name again). Overview: live slot strip,
 event timeline (feature gates, epochs, versions, jobs), charts, failure
 tables; Feature gates; Control: commands, processes and their logs, job
 output. It needs chain-watch (started by `up` or `watch`) and Prometheus
-(`observe`) for the charts. Loopback only: there is no auth yet.
+(`up` or `observe`) for the charts. Loopback only: there is no auth yet.
 `just dashboard-dev` runs the UI with hot reload on :5173 against a running
 control.
 
