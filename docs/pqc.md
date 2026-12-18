@@ -82,7 +82,7 @@ websocket is the https URL as wss). The Doppler config defaults to `pqc`
 There is no local validator or Surfpool build that verifies ML-DSA
 signatures yet: the first end-to-end runs are on the cluster.
 
-## Edgenet findings (2026-12-17)
+## Edgenet findings (2026-12-17, updated 2026-12-18)
 
 The first PQC cluster is edgenet: RPC `https://edgenet.solana.com`, websocket
 `wss://edgenet.solana.com`, gossip `edgenet.solana.com:8001`, Agave
@@ -91,20 +91,30 @@ The first PQC cluster is edgenet: RPC `https://edgenet.solana.com`, websocket
 Works:
 
 - an ML-DSA-44-signed v2 memo landed (3882 bytes, fee 5000 lamports);
-  `sendTransaction` echoes the BLAKE3 index key, and `getSignatureStatuses`,
-  `getTransaction` and `getSignaturesForAddress` accept it (`getTransaction`
-  returns the full ML-DSA signature in `signatures`);
+  `getSignatureStatuses`, `getTransaction` and `getSignaturesForAddress`
+  accept the index key (`getTransaction` returns the full ML-DSA signature in
+  `signatures`);
+- since the 2026-12-18 reset, v2 transactions up to 8192 bytes are accepted
+  and land (8125 and 8175-byte v2 transactions executed, fee 5000 lamports).
+  `sendTransaction` and `getSignaturesForAddress` now answer with the bare
+  BLAKE3 transaction ID in hex; status lookups accept both the hex ID and the
+  base58 index key. `mtm-chain` ignores the send echo, so nothing changes;
 - legacy Ed25519 transactions (the Agave CLI deploys) land.
 
 Blocking or different:
 
-- **4096-byte cap at the RPC.** `sendTransaction` (with or without preflight)
-  and `simulateTransaction` reject anything over 4096 decoded bytes, the v1
-  limit (`v1::MAX_TRANSACTION_SIZE`), although v2 allows 8192
-  (`v2::MAX_TRANSACTION_SIZE`). With one ML-DSA signer that leaves ~360
-  bytes of message: the token mint transaction is 4104 bytes, and pool
-  creation and swaps are far larger. Nothing past the memo can run until
-  the cluster accepts 8192-byte v2 transactions.
+- **Reset on 2026-12-18** (new genesis `wnK3YuJ…`, slot count restarted):
+  balances, deployed programs and the canonical markets are gone; redeploy
+  and re-run `scenario.sh up pqc`. Before the reset the RPC capped every
+  transaction at the v1 4096 bytes, which blocked the scenario at the token
+  mint (4104 bytes).
+- **ML-DSA signing context changed.** The reset cluster verifies ML-DSA-44 with
+  the signer's address as the FIPS 204 context string (SDK commit `68650ae`,
+  "add signer account to mldsa context"); signatures made with the empty
+  context fail with `SignatureFailure`. The SDK pin follows that commit.
+- **Memo is a poor size probe.** It costs about 400 CU per memo byte, so a memo
+  that fills an 8 KB transaction exhausts 1.4M CU (`ProgramFailedToComplete`)
+  however it is split across instructions.
 - **No account-index RPC methods.** `getProgramAccounts`,
   `getTokenAccountsByOwner`, `getLargestAccounts` and `getTokenLargestAccounts`
   return "Method not found". The scenario no longer needs them to come up:
@@ -121,7 +131,7 @@ Blocking or different:
 - **No Metaplex** token metadata program: run the token bootstrap with
   `SCENARIO_SKIP_METADATA=1`. The Memo program is deployed.
 
-Still to check once larger transactions land: v2 fees against
+Still to check now that larger transactions land: v2 fees against
 `getFeeForMessage`, and the DEX forks with off-curve (ML-DSA) owners and
 payers.
 
