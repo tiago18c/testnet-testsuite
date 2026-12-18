@@ -303,7 +303,7 @@ async fn fetch(shared: &Shared, slot: u64) -> Fetched {
     };
     let params = json!([slot, {
         "encoding": "json", "transactionDetails": details, "rewards": false,
-        "maxSupportedTransactionVersion": 1, "commitment": "confirmed",
+        "maxSupportedTransactionVersion": 2, "commitment": "confirmed",
     }]);
     let attempts = shared.cfg.block_attempts.max(1);
     for attempt in 1..=attempts {

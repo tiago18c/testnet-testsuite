@@ -517,7 +517,7 @@ struct BlockScan {
 async fn get_block(rpc: &JsonRpc, slot: u64, details: &str) -> Result<Option<Value>> {
     let params = json!([slot, {
         "encoding": "json", "transactionDetails": details, "rewards": false,
-        "maxSupportedTransactionVersion": 1, "commitment": rpc.block_commitment(),
+        "maxSupportedTransactionVersion": 2, "commitment": rpc.block_commitment(),
     }]);
     let mut attempt = 0;
     loop {
