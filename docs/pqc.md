@@ -124,16 +124,32 @@ Blocking or different:
   Teardown, PnL snapshots, the janitor and chain-watch's feature poll still
   use them and fail there.
 - **SBPF v3 only.** Deploying v0–v2 programs is disabled. Raydium builds for v3
-  with `cargo build-sbf --arch v3 --tools-version v1.57`; Orca's pinned
-  snapshot needs `ahash` 0.7.6 and 0.8.5 patched (their build scripts enable the
-  removed `stdsimd` feature) and still warns that `InitializePool(V2)`
-  overflows the 4 KiB frame, untested on v3's dynamic frames.
+  with `cargo build-sbf --arch v3 --tools-version v1.57`.
+- **Orca needs a current build.** The pinned snapshot (e528dd23: Anchor 0.29,
+  solana-program 1.17) deploys, but every CPI fails with "Instruction
+  references an unknown account <funder>" (`MissingAccount`), with Ed25519
+  and ML-DSA funders alike. Upstream main (Anchor 0.32.1, solana-program
+  2.2.1) works; patch `declare_id!`, `pinocchio/constants/address.rs`
+  (`WHIRLPOOL_PROGRAM_ID`) and the localnet `ADMINS` in `auth/admin.rs`.
+  `orca_whirlpools_client` 2.0.2 talks to it unchanged.
+- **`getBlock` needs `maxSupportedTransactionVersion: 2`**, else blocks with
+  v2 transactions fail with -32015. In `getBlock` a v2 transaction's
+  `signatures[0]` is the whole ML-DSA signature in base58 (5099 characters),
+  not the transaction ID `sendTransaction` returns; no detail level gives the
+  ID, so chain-watch keys our v2 transactions by that string.
+- **No vote transactions** in edgenet blocks (`tx_vote` stays 0).
 - **No Metaplex** token metadata program: run the token bootstrap with
   `SCENARIO_SKIP_METADATA=1`. The Memo program is deployed.
 
-Still to check now that larger transactions land: v2 fees against
-`getFeeForMessage`, and the DEX forks with off-curve (ML-DSA) owners and
-payers.
+First full run (2026-12-18, `config/scenario-pqc.toml`): bootstrap (mints,
+Orca and Raydium configs, the canonical Manifest market, three pools, wallet
+funding) and then makers, two takers, the arb makers and the searcher all
+ran with ML-DSA payers and owners. Over ~3000 slots chain-watch saw 45 of
+our transactions, all successful (swaps routed through all three venues,
+Manifest order replacement, arb cycles), at 5000 lamports per signature (ML-DSA or Ed25519 alike) plus the takers' priority fee (`priorityFee` in the TransactionConfig).
+
+Still to check: v2 fees against `getFeeForMessage`, longer runs, and teardown
+(needs `getProgramAccounts`).
 
 ## TODO before production
 
