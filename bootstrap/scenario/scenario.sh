@@ -269,6 +269,7 @@ build() {
 
 watch() { # start chain-watch first, so the run store covers bootstrap too
   running chain-watch && { echo "chain-watch already running (pid $(cat "$state/pids/chain-watch"))"; return; }
+  token_env
   MTM_CHAIN_WATCH__RUN_ID="${SCENARIO_RUN_ID:-$target-$(date -u +%Y%m%dT%H%M%SZ)}" \
     start chain-watch "$bin/chain-watch"
   wait_http http://127.0.0.1:8183/health chain-watch
@@ -291,11 +292,11 @@ program_check=(--lock "$programs_lock" "${janitor_check[@]}")
 # with nothing left: while it exists, pools may have lost their vaults.
 janitor_incomplete="$state/janitor-incomplete"
 
-tokens() {
-  # Mirrors mainnet metadata onto the target; existing mints are left alone.
+token_env() {
   # Mints live at addresses derived from the faucet and each token's seed
   # (createAccountWithSeed, no mint keypairs): check the PUBKEY_TOKEN_*
-  # variables against them first, exporting the unset ones.
+  # variables against them, exporting the unset ones (no RPC). chain-watch
+  # needs them too, and it starts before `tokens`.
   local config=(${SCENARIO_TOKENS_CONFIG:+--config "$SCENARIO_TOKENS_CONFIG"})
   local name address mismatch=()
   while IFS='=' read -r name address; do
@@ -309,6 +310,12 @@ tokens() {
     echo "token mints are derived from KEYPAIR_FAUCET; set ${mismatch[*]}" >&2
     exit 1
   fi
+}
+
+tokens() {
+  # Mirrors mainnet metadata onto the target; existing mints are left alone.
+  local config=(${SCENARIO_TOKENS_CONFIG:+--config "$SCENARIO_TOKENS_CONFIG"})
+  token_env
   "$bin/scenario" tokens --apply --skip-existing --testnet-rpc "$rpc" "${config[@]}" \
     ${SCENARIO_MAINNET_RPC:+--mainnet-rpc "$SCENARIO_MAINNET_RPC"} \
     ${SCENARIO_SKIP_METADATA:+--skip-metadata}
@@ -593,7 +600,7 @@ case "$cmd" in
     observe
     ;;
   watch)
-    cargo build -q $build_flag -p chain-watch
+    cargo build -q $build_flag -p chain-watch -p scenario
     watch
     ;;
   deploy)
