@@ -1481,7 +1481,7 @@
     },
     {
       "type": "row",
-      "title": "Oracle",
+      "title": "Client cost (our services)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1491,6 +1491,317 @@
       },
       "panels": [],
       "id": 40
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU by service (cores)",
+      "description": "process_cpu_seconds_total from /proc/self (mtm-telemetry); 1.0 = one core busy",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 111
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(process_cpu_seconds_total[1m])",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "id": 41
+    },
+    {
+      "type": "timeseries",
+      "title": "Resident memory by service",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 111
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_resident_memory_bytes",
+          "legendFormat": "{{job}}"
+        },
+        {
+          "refId": "B",
+          "expr": "process_resident_memory_peak_bytes",
+          "legendFormat": "{{job}} peak"
+        }
+      ],
+      "id": 42
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU per signed transaction (ms)",
+      "description": "the whole process's CPU over the transactions it signed: compare signature schemes at equal load",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 119
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job) (rate(process_cpu_seconds_total[5m])) / sum by (job) (rate(client_tx_signed_total[5m])) * 1000",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "id": 43
+    },
+    {
+      "type": "timeseries",
+      "title": "Signing time per transaction (compile + sign)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 119
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "client_tx_sign_seconds{quantile=\"0.5\"}",
+          "legendFormat": "p50 {{job}} {{scheme}}"
+        },
+        {
+          "refId": "B",
+          "expr": "client_tx_sign_seconds{quantile=\"0.99\"}",
+          "legendFormat": "p99 {{job}} {{scheme}}"
+        }
+      ],
+      "id": 44
+    },
+    {
+      "type": "timeseries",
+      "title": "Wire bytes per transaction",
+      "description": "Ed25519 signatures cost 64 bytes, ML-DSA-44 ones 3734 (v2: plus a scheme byte)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 127
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "client_tx_wire_bytes{quantile=\"0.5\"}",
+          "legendFormat": "p50 {{job}} {{scheme}}"
+        },
+        {
+          "refId": "B",
+          "expr": "client_tx_wire_bytes{quantile=\"1\"}",
+          "legendFormat": "max {{job}} {{scheme}}"
+        }
+      ],
+      "id": 45
+    },
+    {
+      "type": "timeseries",
+      "title": "Signatures and sent bytes / s",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 127
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (scheme) (rate(client_signatures_total[1m]))",
+          "legendFormat": "signatures {{scheme}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(client_tx_wire_bytes_sum[1m])) / 1024",
+          "legendFormat": "KiB signed / s"
+        }
+      ],
+      "id": 46
+    },
+    {
+      "type": "timeseries",
+      "title": "Threads and open fds by service",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 135
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_threads",
+          "legendFormat": "threads {{job}}"
+        },
+        {
+          "refId": "B",
+          "expr": "process_open_fds",
+          "legendFormat": "fds {{job}}"
+        }
+      ],
+      "id": 47
+    },
+    {
+      "type": "row",
+      "title": "Oracle",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 143
+      },
+      "panels": [],
+      "id": 48
     },
     {
       "type": "timeseries",
@@ -1504,7 +1815,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 111
+        "y": 144
       },
       "fieldConfig": {
         "defaults": {
@@ -1529,7 +1840,7 @@
           "legendFormat": "{{pair}}"
         }
       ],
-      "id": 41
+      "id": 49
     },
     {
       "type": "timeseries",
@@ -1543,7 +1854,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 111
+        "y": 144
       },
       "fieldConfig": {
         "defaults": {
@@ -1568,7 +1879,7 @@
           "legendFormat": "{{symbol}}"
         }
       ],
-      "id": 42
+      "id": 50
     },
     {
       "type": "row",
@@ -1578,10 +1889,10 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 119
+        "y": 152
       },
       "panels": [],
-      "id": 43
+      "id": 51
     },
     {
       "type": "timeseries",
@@ -1595,7 +1906,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 120
+        "y": 153
       },
       "fieldConfig": {
         "defaults": {
@@ -1620,7 +1931,7 @@
           "legendFormat": "{{maker}} ({{venue}})"
         }
       ],
-      "id": 44
+      "id": 52
     },
     {
       "type": "timeseries",
@@ -1634,7 +1945,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 120
+        "y": 153
       },
       "fieldConfig": {
         "defaults": {
@@ -1659,7 +1970,7 @@
           "legendFormat": "{{maker}}"
         }
       ],
-      "id": 45
+      "id": 53
     },
     {
       "type": "timeseries",
@@ -1673,7 +1984,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 128
+        "y": 161
       },
       "fieldConfig": {
         "defaults": {
@@ -1703,7 +2014,7 @@
           "legendFormat": "{{venue}} routed legs"
         }
       ],
-      "id": 46
+      "id": 54
     },
     {
       "type": "timeseries",
@@ -1717,7 +2028,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 128
+        "y": 161
       },
       "fieldConfig": {
         "defaults": {
@@ -1752,7 +2063,7 @@
           "legendFormat": "manifest"
         }
       ],
-      "id": 47
+      "id": 55
     },
     {
       "type": "row",
@@ -1762,10 +2073,10 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 136
+        "y": 169
       },
       "panels": [],
-      "id": 48
+      "id": 56
     },
     {
       "type": "timeseries",
@@ -1779,7 +2090,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 137
+        "y": 170
       },
       "fieldConfig": {
         "defaults": {
@@ -1804,7 +2115,7 @@
           "legendFormat": "{{maker}}"
         }
       ],
-      "id": 49
+      "id": 57
     },
     {
       "type": "timeseries",
@@ -1818,7 +2129,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 137
+        "y": 170
       },
       "fieldConfig": {
         "defaults": {
@@ -1843,7 +2154,7 @@
           "legendFormat": "{{maker}} {{action}}"
         }
       ],
-      "id": 50
+      "id": 58
     },
     {
       "type": "timeseries",
@@ -1857,7 +2168,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 145
+        "y": 178
       },
       "fieldConfig": {
         "defaults": {
@@ -1882,7 +2193,7 @@
           "legendFormat": "{{maker}} {{token}}"
         }
       ],
-      "id": 51
+      "id": 59
     },
     {
       "type": "timeseries",
@@ -1896,7 +2207,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 145
+        "y": 178
       },
       "fieldConfig": {
         "defaults": {
@@ -1926,7 +2237,7 @@
           "legendFormat": "arb {{maker}}"
         }
       ],
-      "id": 52
+      "id": 60
     },
     {
       "type": "timeseries",
@@ -1940,7 +2251,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 153
+        "y": 186
       },
       "fieldConfig": {
         "defaults": {
@@ -1965,7 +2276,7 @@
           "legendFormat": "{{maker}} {{stage}}"
         }
       ],
-      "id": 53
+      "id": 61
     },
     {
       "type": "timeseries",
@@ -1979,7 +2290,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 153
+        "y": 186
       },
       "fieldConfig": {
         "defaults": {
@@ -2004,7 +2315,7 @@
           "legendFormat": "{{maker}}"
         }
       ],
-      "id": 54
+      "id": 62
     },
     {
       "type": "timeseries",
@@ -2018,7 +2329,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 161
+        "y": 194
       },
       "fieldConfig": {
         "defaults": {
@@ -2043,7 +2354,7 @@
           "legendFormat": "{{maker}} {{side}}"
         }
       ],
-      "id": 55
+      "id": 63
     },
     {
       "type": "timeseries",
@@ -2057,7 +2368,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 161
+        "y": 194
       },
       "fieldConfig": {
         "defaults": {
@@ -2082,7 +2393,7 @@
           "legendFormat": "{{maker}}"
         }
       ],
-      "id": 56
+      "id": 64
     },
     {
       "type": "row",
@@ -2092,10 +2403,10 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 169
+        "y": 202
       },
       "panels": [],
-      "id": 57
+      "id": 65
     },
     {
       "type": "timeseries",
@@ -2109,7 +2420,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 170
+        "y": 203
       },
       "fieldConfig": {
         "defaults": {
@@ -2134,7 +2445,7 @@
           "legendFormat": "{{pair}} {{status}} {{size}}"
         }
       ],
-      "id": 58
+      "id": 66
     },
     {
       "type": "timeseries",
@@ -2148,7 +2459,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 170
+        "y": 203
       },
       "fieldConfig": {
         "defaults": {
@@ -2173,7 +2484,7 @@
           "legendFormat": "{{outcome}}"
         }
       ],
-      "id": 59
+      "id": 67
     },
     {
       "type": "timeseries",
@@ -2187,7 +2498,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 178
+        "y": 211
       },
       "fieldConfig": {
         "defaults": {
@@ -2217,7 +2528,7 @@
           "legendFormat": "p95 {{pair}}"
         }
       ],
-      "id": 60
+      "id": 68
     },
     {
       "type": "timeseries",
@@ -2231,7 +2542,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 178
+        "y": 211
       },
       "fieldConfig": {
         "defaults": {
@@ -2261,7 +2572,7 @@
           "legendFormat": "p50 {{pair}}"
         }
       ],
-      "id": 61
+      "id": 69
     },
     {
       "type": "timeseries",
@@ -2275,7 +2586,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 186
+        "y": 219
       },
       "fieldConfig": {
         "defaults": {
@@ -2300,7 +2611,7 @@
           "legendFormat": "{{venue}}"
         }
       ],
-      "id": 62
+      "id": 70
     },
     {
       "type": "timeseries",
@@ -2314,7 +2625,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 186
+        "y": 219
       },
       "fieldConfig": {
         "defaults": {
@@ -2344,7 +2655,7 @@
           "legendFormat": "p95 {{execution}}"
         }
       ],
-      "id": 63
+      "id": 71
     },
     {
       "type": "timeseries",
@@ -2358,7 +2669,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 194
+        "y": 227
       },
       "fieldConfig": {
         "defaults": {
@@ -2388,7 +2699,7 @@
           "legendFormat": "errors {{status}}"
         }
       ],
-      "id": 64
+      "id": 72
     },
     {
       "type": "timeseries",
@@ -2402,7 +2713,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 194
+        "y": 227
       },
       "fieldConfig": {
         "defaults": {
@@ -2437,7 +2748,7 @@
           "legendFormat": "max"
         }
       ],
-      "id": 65
+      "id": 73
     },
     {
       "type": "timeseries",
@@ -2451,7 +2762,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 202
+        "y": 235
       },
       "fieldConfig": {
         "defaults": {
@@ -2481,7 +2792,7 @@
           "legendFormat": "p95 {{result}}"
         }
       ],
-      "id": 66
+      "id": 74
     },
     {
       "type": "timeseries",
@@ -2495,7 +2806,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 202
+        "y": 235
       },
       "fieldConfig": {
         "defaults": {
@@ -2525,7 +2836,7 @@
           "legendFormat": "tip refresh failures"
         }
       ],
-      "id": 67
+      "id": 75
     },
     {
       "type": "timeseries",
@@ -2539,7 +2850,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 210
+        "y": 243
       },
       "fieldConfig": {
         "defaults": {
@@ -2569,7 +2880,7 @@
           "legendFormat": "refill errors"
         }
       ],
-      "id": 68
+      "id": 76
     },
     {
       "type": "row",
@@ -2579,10 +2890,10 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 218
+        "y": 251
       },
       "panels": [],
-      "id": 69
+      "id": 77
     },
     {
       "type": "timeseries",
@@ -2596,7 +2907,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 219
+        "y": 252
       },
       "fieldConfig": {
         "defaults": {
@@ -2626,7 +2937,7 @@
           "legendFormat": "opportunities {{bot}} {{legs}}-leg"
         }
       ],
-      "id": 70
+      "id": 78
     },
     {
       "type": "timeseries",
@@ -2640,7 +2951,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 219
+        "y": 252
       },
       "fieldConfig": {
         "defaults": {
@@ -2675,7 +2986,7 @@
           "legendFormat": "last trade {{bot}}"
         }
       ],
-      "id": 71
+      "id": 79
     },
     {
       "type": "timeseries",
@@ -2689,7 +3000,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 227
+        "y": 260
       },
       "fieldConfig": {
         "defaults": {
@@ -2724,7 +3035,7 @@
           "legendFormat": "errors"
         }
       ],
-      "id": 72
+      "id": 80
     },
     {
       "type": "timeseries",
@@ -2738,7 +3049,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 227
+        "y": 260
       },
       "fieldConfig": {
         "defaults": {
@@ -2768,7 +3079,7 @@
           "legendFormat": "p95"
         }
       ],
-      "id": 73
+      "id": 81
     },
     {
       "type": "timeseries",
@@ -2782,7 +3093,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 235
+        "y": 268
       },
       "fieldConfig": {
         "defaults": {
@@ -2812,7 +3123,7 @@
           "legendFormat": "in flight"
         }
       ],
-      "id": 74
+      "id": 82
     },
     {
       "type": "timeseries",
@@ -2826,7 +3137,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 235
+        "y": 268
       },
       "fieldConfig": {
         "defaults": {
@@ -2851,7 +3162,7 @@
           "legendFormat": "{{bot}} {{status}}"
         }
       ],
-      "id": 75
+      "id": 83
     }
   ]
 }
