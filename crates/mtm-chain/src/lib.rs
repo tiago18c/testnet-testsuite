@@ -778,6 +778,26 @@ pub fn status_key(transaction: &VersionedTransaction) -> Result<Signature, Submi
     })
 }
 
+/// The ID a transaction is known by on chain, as the RPC displays it: for v2,
+/// its transaction ID (the BLAKE3 hash of its message) in lowercase hex, as
+/// `sendTransaction` returns it; otherwise its first signature in base58.
+/// `None` if a non-v2 transaction has no Ed25519 first signature.
+pub fn transaction_id(transaction: &VersionedTransaction) -> Option<String> {
+    use std::fmt::Write as _;
+    match transaction.message {
+        solana_message::VersionedMessage::V2(_) => Some(transaction.txid().as_ref().iter().fold(
+            String::with_capacity(64),
+            |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            },
+        )),
+        _ => transaction
+            .index_key()
+            .map(|signature| signature.to_string()),
+    }
+}
+
 /// `cu_limit × micro-lamports per CU`, rounded up to whole lamports: the
 /// priority fee a v1/v2 message states as a total.
 pub fn priority_fee_lamports(compute_unit_limit: u32, micro_lamports_per_cu: u64) -> u64 {

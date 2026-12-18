@@ -133,10 +133,12 @@ Blocking or different:
   (`WHIRLPOOL_PROGRAM_ID`) and the localnet `ADMINS` in `auth/admin.rs`.
   `orca_whirlpools_client` 2.0.2 talks to it unchanged.
 - **`getBlock` needs `maxSupportedTransactionVersion: 2`**, else blocks with
-  v2 transactions fail with -32015. In `getBlock` a v2 transaction's
-  `signatures[0]` is the whole ML-DSA signature in base58 (5099 characters),
-  not the transaction ID `sendTransaction` returns; no detail level gives the
-  ID, so chain-watch keys our v2 transactions by that string.
+  v2 transactions fail with -32015. A v2 transaction is identified by its
+  transaction ID, the BLAKE3 hash of its message (`txid()`, shown as hex, as
+  `sendTransaction` and `getSignaturesForAddress` return it). The JSON
+  encoding of `getBlock` lists the whole ML-DSA signature (base58, 5099
+  characters) in `signatures[0]` instead, so chain-watch reads `full` blocks
+  as base64 and computes the ID (`mtm_chain::transaction_id`).
 - **No vote transactions** in edgenet blocks (`tx_vote` stays 0).
 - **No Metaplex** token metadata program: run the token bootstrap with
   `SCENARIO_SKIP_METADATA=1`. The Memo program is deployed.

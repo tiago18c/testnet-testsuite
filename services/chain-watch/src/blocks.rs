@@ -296,13 +296,15 @@ fn decide(
 }
 
 async fn fetch(shared: &Shared, slot: u64) -> Fetched {
-    let details = match shared.block_details {
-        BlockDetails::Full => "full",
-        BlockDetails::Accounts => "accounts",
+    // Full blocks come as base64: only the wire bytes give a v2
+    // transaction's ID (see `block::summarize`).
+    let (details, encoding) = match shared.block_details {
+        BlockDetails::Full => ("full", "base64"),
+        BlockDetails::Accounts => ("accounts", "json"),
         BlockDetails::Slots => return Fetched::Unread,
     };
     let params = json!([slot, {
-        "encoding": "json", "transactionDetails": details, "rewards": false,
+        "encoding": encoding, "transactionDetails": details, "rewards": false,
         "maxSupportedTransactionVersion": 2, "commitment": "confirmed",
     }]);
     let attempts = shared.cfg.block_attempts.max(1);

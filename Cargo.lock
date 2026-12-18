@@ -932,10 +932,15 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "solana-hash 4.7.0",
+ "solana-instruction 4.0.0",
+ "solana-message 6.0.0",
+ "solana-transaction",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
+ "wincode",
  "zstd 0.13.3",
 ]
 

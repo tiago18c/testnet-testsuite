@@ -1,13 +1,20 @@
-//! Summarise one `getBlock` result (`encoding: json`, `transactionDetails`
-//! `full` or `accounts`) into slot totals and the transactions we sent.
+//! Summarise one `getBlock` result (`transactionDetails` `full` with
+//! `encoding: base64`, or `accounts`) into slot totals and the transactions
+//! we sent.
 //!
 //! Pure functions over `serde_json::Value`: raw JSON keeps every
-//! transaction version readable (legacy, v0 with loaded addresses, v1 with a
-//! `transactionConfig`) without pinning typed RPC structs to one of them.
+//! transaction version readable (legacy, v0 with loaded addresses, v1/v2
+//! with a `transactionConfig`) without pinning typed RPC structs to one of
+//! them. Base64 transactions are decoded into that same JSON shape first:
+//! only the wire bytes give a v2 transaction's ID (the hash of its message);
+//! the JSON encoding lists its whole ML-DSA signature instead.
 
 use std::collections::HashMap;
 
-use serde_json::Value;
+use base64::Engine as _;
+use serde_json::{Value, json};
+use solana_message::VersionedMessage;
+use solana_transaction::versioned::VersionedTransaction;
 
 pub const VOTE_PROGRAM: &str = "Vote111111111111111111111111111111111111111";
 pub const COMPUTE_BUDGET_PROGRAM: &str = "ComputeBudget111111111111111111111111111111";
@@ -89,6 +96,8 @@ pub fn summarize(block: &Value, known: &Known) -> BlockSummary {
     };
     let (mut cu, mut cost, mut has_cu) = (0_u64, 0_u64, false);
     for tx in block["transactions"].as_array().into_iter().flatten() {
+        let decoded = decode(tx);
+        let tx = decoded.as_ref().unwrap_or(tx);
         let meta = &tx["meta"];
         let keys = account_keys(tx);
         let instructions = tx["transaction"]["message"]["instructions"].as_array();
@@ -157,6 +166,57 @@ pub fn summarize(block: &Value, known: &Known) -> BlockSummary {
         summary.cost_units = Some(cost);
     }
     summary
+}
+
+/// A base64 transaction (`["<bytes>", "base64"]`) in the JSON encoding's
+/// shape: static account keys, compiled instructions (base58 data), the
+/// v1/v2 `transactionConfig`, and its ID as the only signature. `None` for a
+/// JSON transaction, or bytes that do not decode.
+fn decode(tx: &Value) -> Option<Value> {
+    let [encoded, encoding] = tx["transaction"].as_array()?.as_slice() else {
+        return None;
+    };
+    if encoding.as_str() != Some("base64") {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_str()?)
+        .ok()?;
+    let transaction: VersionedTransaction = wincode::deserialize(&bytes).ok()?;
+    let message = &transaction.message;
+    let instructions: Vec<Value> = message
+        .instructions()
+        .iter()
+        .map(|ix| {
+            json!({
+                "programIdIndex": ix.program_id_index,
+                "accounts": ix.accounts,
+                "data": bs58::encode(&ix.data).into_string(),
+            })
+        })
+        .collect();
+    let mut decoded = json!({
+        "accountKeys": message
+            .static_account_keys()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        "instructions": instructions,
+    });
+    if let VersionedMessage::V1(v1) | VersionedMessage::V2(v1) = message {
+        decoded["transactionConfig"] = json!({
+            "computeUnitLimit": v1.config.compute_unit_limit,
+            "priorityFee": v1.config.priority_fee,
+        });
+    }
+    Some(json!({
+        "transaction": {
+            "message": decoded,
+            "signatures": [mtm_chain::transaction_id(&transaction).unwrap_or_default()],
+        },
+        "meta": tx["meta"],
+        "version": tx["version"],
+    }))
 }
 
 /// Every account key in index order: static keys, then the loaded writable
@@ -349,6 +409,51 @@ mod tests {
                 }
             ]
         })
+    }
+
+    #[test]
+    fn base64_v2_transactions_are_keyed_by_their_id() {
+        use mtm_chain::keys::Identity;
+        use solana_message::v1::TransactionConfig;
+
+        let payer = Identity::generate();
+        let orca = solana_instruction::Instruction {
+            program_id: ORCA.parse().expect("program id"),
+            accounts: vec![solana_instruction::AccountMeta::new(payer.pubkey(), true)],
+            data: vec![7, 8],
+        };
+        let config = TransactionConfig::empty()
+            .with_compute_unit_limit(100_000)
+            .with_priority_fee(100);
+        let tx = mtm_chain::sign_v2(
+            &payer.pubkey(),
+            &[orca],
+            solana_hash::Hash::new_unique(),
+            config,
+            &[&payer],
+        )
+        .expect("signed");
+        let encoded = base64::engine::general_purpose::STANDARD
+            .encode(wincode::serialize(&tx).expect("wire bytes"));
+        let block = json!({ "transactions": [{
+            "meta": { "computeUnitsConsumed": 9000, "costUnits": 12000, "err": null, "fee": 5100,
+                      "loadedAddresses": { "readonly": [], "writable": [] } },
+            "transaction": [encoded, "base64"],
+            "version": 2
+        }]});
+        let mut known = known();
+        known.wallets = [(payer.pubkey().to_string(), "taker/1".to_owned())].into();
+        let summary = summarize(&block, &known);
+        assert_eq!(summary.ours.len(), 1);
+        let ours = &summary.ours[0];
+        assert_eq!(Some(ours.signature.clone()), mtm_chain::transaction_id(&tx));
+        assert_eq!(ours.signature.len(), 64);
+        assert_eq!(ours.role, "taker/1");
+        assert_eq!(ours.programs, vec!["orca-whirlpool"]);
+        assert_eq!(
+            (ours.cu_limit, ours.prio_price),
+            (Some(100_000), Some(1_000))
+        );
     }
 
     #[test]

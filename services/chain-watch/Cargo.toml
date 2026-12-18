@@ -25,13 +25,18 @@ rusqlite = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+solana-message = { workspace = true }
+solana-transaction = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
+wincode = { workspace = true }
 zstd = { workspace = true }
 
 [dev-dependencies]
+solana-hash = { workspace = true }
+solana-instruction = { workspace = true }
 figment = { workspace = true }
 # renders the counters a step increments (already in the lock via mtm-telemetry)
 metrics-exporter-prometheus = { workspace = true }

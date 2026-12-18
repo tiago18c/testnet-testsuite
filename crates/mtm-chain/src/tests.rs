@@ -16,7 +16,7 @@ use solana_transaction::versioned::VersionedTransaction;
 use crate::mock::{self, MockRpc};
 use crate::{
     ChainClient, ChainOptions, Identity, SubmissionConfig, SubmissionError, VersionedSendConfig,
-    sign_v2, status_key,
+    sign_v2, status_key, transaction_id,
 };
 
 const CUSTOM_ERROR: &str = r#"{"InstructionError":[0,{"Custom":1}]}"#;
@@ -1174,4 +1174,21 @@ fn three_ml_dsa_signers_do_not_fit() {
     )
     .expect_err("too large");
     assert!(matches!(error, SubmissionError::TooLarge { bytes } if bytes > 3 * 3734));
+}
+
+#[test]
+fn v2_transaction_id_is_the_hex_message_hash() {
+    let tx = signed(&Identity::generate());
+    let id = transaction_id(&tx).expect("v2 id");
+    assert_eq!(id.len(), 64);
+    assert!(
+        id.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    let key = status_key(&tx).expect("status key");
+    let hex: String = key.as_ref()[..32]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(id, hex);
 }
