@@ -142,6 +142,30 @@ ts("Memory available and TCP sockets", [
    desc="ephemeral-port exhaustion (EADDRNOTAVAIL) ended the x2000 run; sockets scaled by ~30k ports")
 nl(8)
 
+row("Client cost (our services)")
+ts("CPU by service (cores)", [('rate(process_cpu_seconds_total[1m])', "{{job}}")], x=0,
+   desc="process_cpu_seconds_total from /proc/self (mtm-telemetry); 1.0 = one core busy")
+ts("Resident memory by service", [('process_resident_memory_bytes', "{{job}}"),
+   ('process_resident_memory_peak_bytes', "{{job}} peak")], unit="bytes", x=12)
+nl(8)
+ts("CPU per signed transaction (ms)", [
+    ('sum by (job) (rate(process_cpu_seconds_total[5m])) / sum by (job) (rate(client_tx_signed_total[5m])) * 1000', "{{job}}")], unit="ms", x=0,
+   desc="the whole process's CPU over the transactions it signed: compare signature schemes at equal load")
+ts("Signing time per transaction (compile + sign)", [
+    ('client_tx_sign_seconds{quantile="0.5"}', "p50 {{job}} {{scheme}}"),
+    ('client_tx_sign_seconds{quantile="0.99"}', "p99 {{job}} {{scheme}}")], unit="s", x=12)
+nl(8)
+ts("Wire bytes per transaction", [
+    ('client_tx_wire_bytes{quantile="0.5"}', "p50 {{job}} {{scheme}}"),
+    ('client_tx_wire_bytes{quantile="1"}', "max {{job}} {{scheme}}")], unit="bytes", x=0,
+   desc="Ed25519 signatures cost 64 bytes, ML-DSA-44 ones 3734 (v2: plus a scheme byte)")
+ts("Signatures and sent bytes / s", [
+    ('sum by (scheme) (rate(client_signatures_total[1m]))', "signatures {{scheme}}"),
+    ('sum(rate(client_tx_wire_bytes_sum[1m])) / 1024', "KiB signed / s")], x=12)
+nl(8)
+ts("Threads and open fds by service", [('process_threads', "threads {{job}}"), ('process_open_fds', "fds {{job}}")], x=0)
+nl(8)
+
 row("Oracle")
 ts("Oracle pair prices", [("mm_oracle_price", "{{pair}}")], x=0)
 ts("Oracle updates / s", [("sum by (symbol) (rate(oracle_price_updates_total[1m]))", "{{symbol}}")], x=12)
