@@ -378,11 +378,13 @@ impl<'s> Searcher<'s> {
         if bot.config.priority_fee_lamports > 0 {
             config = config.with_priority_fee(bot.config.priority_fee_lamports);
         }
+        let started = std::time::Instant::now();
         let message =
             v1::Message::try_compile_with_config(&owner, &instructions, blockhash, config)
                 .context("compiling v1 message")?;
         let tx =
             VersionedTransaction::try_new_typed(VersionedMessage::V2(message), &[&bot.wallet])?;
+        mtm_chain::cost::record_versioned(started.elapsed(), &tx);
         let bytes = mtm_chain::wire_size(&tx)?;
         anyhow::ensure!(
             bytes <= mtm_chain::MAX_TRANSACTION_BYTES,

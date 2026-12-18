@@ -1,6 +1,7 @@
 //! Off-chain Solana toolkit shared by every service that touches the chain.
 
 mod confirm;
+pub mod cost;
 pub mod keys;
 #[cfg(any(test, feature = "test-util"))]
 pub mod mock;
@@ -406,13 +407,16 @@ impl ChainClient {
         }
         let payer_address = payer.pubkey();
         let build = |compute_unit_limit: u32| {
-            sign_v2(
+            let started = Instant::now();
+            let transaction = sign_v2(
                 &payer_address,
                 &instructions,
                 blockhash,
                 config.transaction_config(compute_unit_limit),
                 &signers,
-            )
+            )?;
+            cost::record_versioned(started.elapsed(), &transaction);
+            Ok::<_, SubmissionError>(transaction)
         };
         // Simulated at the ceiling, then (by default) sent with a limit
         // sized to what the simulation used.

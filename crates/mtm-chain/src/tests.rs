@@ -1192,3 +1192,32 @@ fn v2_transaction_id_is_the_hex_message_hash() {
         .collect();
     assert_eq!(id, hex);
 }
+
+#[test]
+fn cost_counts_each_signer_by_scheme() {
+    use solana_instruction::AccountMeta;
+    use solana_signer::Signer as _;
+
+    let payer = Identity::generate();
+    let vault = solana_keypair::Keypair::new();
+    let instruction = Instruction {
+        program_id: solana_pubkey::Pubkey::new_from_array([3; 32]),
+        accounts: vec![AccountMeta::new(vault.pubkey(), true)],
+        data: vec![],
+    };
+    let tx = sign_v2(
+        &payer.pubkey(),
+        &[instruction],
+        solana_hash::Hash::new_unique(),
+        TransactionConfig::empty().with_compute_unit_limit(200_000),
+        &[&payer, &vault],
+    )
+    .expect("signed");
+    let signatures = crate::cost::signatures(&tx);
+    assert_eq!((signatures.ml_dsa_44, signatures.ed25519), (1, 1));
+    assert_eq!(signatures.scheme(), "mixed");
+    assert_eq!(
+        crate::cost::signatures(&signed(&Identity::generate())).scheme(),
+        "ml-dsa-44"
+    );
+}
