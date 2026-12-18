@@ -607,8 +607,10 @@ impl Flow<'_> {
             .outcome(Outcome::Error)?;
         let unsigned: VersionedTransaction =
             wincode::deserialize(&bytes).outcome(Outcome::Error)?;
+        let started = std::time::Instant::now();
         let signed =
             VersionedTransaction::try_new(unsigned.message, &[taker]).outcome(Outcome::Error)?;
+        mtm_chain::cost::record_versioned(started.elapsed(), &signed);
         let sent = self
             .send_and_confirm(&signed, quote.last_valid_block_height)
             .await;

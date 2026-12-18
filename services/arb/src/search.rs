@@ -380,10 +380,12 @@ impl<'s> Searcher<'s> {
         if bot.config.priority_fee_lamports > 0 {
             config = config.with_priority_fee(bot.config.priority_fee_lamports);
         }
+        let started = std::time::Instant::now();
         let message =
             v1::Message::try_compile_with_config(&owner, &instructions, blockhash, config)
                 .context("compiling v1 message")?;
         let tx = VersionedTransaction::try_new(VersionedMessage::V1(message), &[&bot.wallet])?;
+        mtm_chain::cost::record_versioned(started.elapsed(), &tx);
         // At the search commitment, like the snapshots it was planned on.
         let simulation = self.reader.rpc().simulate_transaction(&tx).await?;
         if let Some(error) = simulation.value.err {
