@@ -181,6 +181,11 @@ control-devnet:
     doppler run --project testnet-testsuite --config "{{DEVNET_CONFIG}}" -- \
         env MTM_CONTROL__TARGET=devnet cargo run --release -p control
 
+# PQC target: no Doppler config yet (docs/pqc.md); export the pqc secrets and
+# SCENARIO_RPC_URL first (`set -a; . <env file>; set +a`).
+control-pqc:
+    env MTM_CONTROL__TARGET=pqc cargo run --release -p control
+
 # chain-watch alone (`up` starts it too): slots, blocks, versions, feature gates
 # into .scenario/runs/<run id>/run.db; API :8183, metrics :9185.
 scenario-watch-dev: (scenario-with "dev" "local" "watch")

@@ -76,8 +76,8 @@ async fn main() -> Result<()> {
         cfg.listen_addr
     );
     anyhow::ensure!(
-        ["local", "devnet", "testnet"].contains(&cfg.target.as_str()),
-        "control.target must be local, devnet or testnet"
+        ["local", "devnet", "testnet", "pqc"].contains(&cfg.target.as_str()),
+        "control.target must be local, devnet, testnet or pqc"
     );
 
     let app = Arc::new(App {
