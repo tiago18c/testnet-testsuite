@@ -28,9 +28,19 @@ metrics_addr = "127.0.0.1:9180"
 symbol = "JUP/USDT"
 binance_symbol = "JUPUSDT"
 
+# RAY is priced (and its mint bootstrapped) although the base profile has no
+# RAY pool: the generated scale overlays (config/scale-x*.toml) trade it.
+[[oracle.underlyings]]
+symbol = "RAY/USDT"
+binance_symbol = "RAYUSDT"
+
 [[oracle.instruments]]
 symbol = "JUP/USD"
 base = { kind = "underlying", feed = "JUP/USDT" }
+
+[[oracle.instruments]]
+symbol = "RAY/USD"
+base = { kind = "underlying", feed = "RAY/USDT" }
 
 [[oracle.instruments]]
 symbol = "USDC/USD"
@@ -78,6 +88,11 @@ oracle_symbol = "USDC/USD"
 name = "JUP"
 mint_env = "PUBKEY_TOKEN_JUP_MINT"
 oracle_symbol = "JUP/USD"
+
+[[scenario.tokens]]
+name = "RAY"
+mint_env = "PUBKEY_TOKEN_RAY_MINT"
+oracle_symbol = "RAY/USD"
 
 # JUP/USDC on every venue: each program sees v2 transactions from ML-DSA
 # signers, and the searcher has 2-leg cycles across them.

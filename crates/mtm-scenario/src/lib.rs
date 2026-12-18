@@ -435,8 +435,8 @@ mod tests {
         scenario.arb.as_ref().expect("arb").validate().expect("arb");
     }
 
-    /// Every generated scale overlay, layered over scenario-local the way
-    /// the config loader does (tables merge, arrays replace), parses and
+    /// Every scale overlay, layered over scenario-local and scenario-pqc the
+    /// way the config loader does (tables merge, arrays replace), parses and
     /// passes the config checks the services run at start.
     #[test]
     fn scale_overlays_layer_and_validate() {
@@ -472,9 +472,42 @@ mod tests {
             .collect();
         overlays.sort();
         assert!(!overlays.is_empty());
-        for overlay in overlays {
-            let mut layered = read("scenario-local.toml");
+        // Overlays are generated against scenario-local; the pqc profile has
+        // to define every token they trade too (`unknown scenario token`).
+        let pairs = overlays.iter().flat_map(|overlay| {
+            ["scenario-local.toml", "scenario-pqc.toml"].map(|base| (base, overlay.clone()))
+        });
+        for (base, overlay) in pairs {
+            let mut layered = read(base);
             merge(&mut layered, read(&overlay));
+            let scenario = &layered["scenario"];
+            let tokens: Vec<&str> = scenario["tokens"]
+                .as_array()
+                .expect("tokens")
+                .iter()
+                .filter_map(|token| token["name"].as_str())
+                .collect();
+            let pools = scenario["pools"].as_array().expect("pools");
+            let pool_tokens = pools
+                .iter()
+                .flat_map(|pool| [&pool["base"], &pool["quote"]]);
+            let flow_pairs = scenario
+                .get("flow")
+                .and_then(|flow| flow.get("pairs"))
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .flat_map(|pair| pair.as_array().into_iter().flatten());
+            for token in pool_tokens
+                .chain(flow_pairs)
+                .filter_map(toml::Value::as_str)
+            {
+                assert!(
+                    tokens.contains(&token),
+                    "{overlay} over {base}: unknown token {token}"
+                );
+            }
+            let overlay = format!("{overlay} over {base}");
             let profile: Profile = layered.try_into().expect("layered profile deserializes");
             let scenario = profile.scenario;
             for maker in &scenario.makers {
